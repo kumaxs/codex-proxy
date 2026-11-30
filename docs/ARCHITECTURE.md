@@ -10,7 +10,7 @@ English summary: The relay is a process-scoped loopback mitmproxy hop. It listen
 | `bin/relay.sh` | 从配置读取 loopback 地址、端口、CA 目录和 upstream，执行 `mitmdump --mode upstream:<URL>`。 | 不选择或生成用户的 upstream 凭据；不把流量改成系统代理。 |
 | mitmproxy / mitmdump | 在本地端口执行 HTTP(S)/WebSocket 中继和 TLS interception。 | 不代表目标服务或 upstream 的可用性。 |
 | relay LaunchAgent | 安装时生成 plist；可 `RunAtLoad`，并带 `KeepAlive=true`。 | 不托管 ChatGPT/Codex。安装默认 `--no-start`，不会替用户 bootstrap job。 |
-| `bin/proxy-health.sh` | 检查 upstream、relay、HTTPS、Codex doctor 和 WebSocket 探针。 | 不是 Remote/图片业务验收。 |
+| `bin/proxy-health.sh` | 检查 upstream、relay、CA 证书包；HTTPS、Codex doctor 和 WebSocket 探针按需执行。 | 不是 Remote/图片业务验收。 |
 | `bin/openai-network-audit.sh` | 用显式 proxy/CA 或配置运行 HTTP(S) 审计，可选调用 `codex doctor`。 | 不修改系统网络配置。 |
 
 ## 数据流

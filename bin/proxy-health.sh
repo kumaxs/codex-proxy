@@ -7,7 +7,7 @@ SCRIPT_DIR="${0:A:h}"
 source "$SCRIPT_DIR/../lib/config.sh"
 
 usage() {
-  print -u2 "Usage: $0 [--config PATH] [--http-only|--full]"
+  print -u2 "Usage: $0 [--config PATH] [--local-only|--http-only|--full]"
 }
 
 CHECK_MODE="--full"
@@ -27,7 +27,7 @@ if (( $# > 0 )); then
         fi
         shift 2
         ;;
-      --http-only|--full)
+      --local-only|--http-only|--full)
         if (( mode_seen == 1 )); then
           print -u2 "[ERROR] health mode provided more than once."
           exit 64
@@ -71,13 +71,11 @@ if ! codex_proxy_load_config "$CONFIG_PATH"; then
 fi
 
 readonly RELAY_URL="$CODEX_PROXY_RELAY_URL"
-readonly RELAY_HOST="${CODEX_PROXY_LISTEN_HOST}"
+readonly RELAY_HOST="${CODEX_PROXY_LISTEN_HOST_FOR_BIND}"
 readonly RELAY_PORT="${CODEX_PROXY_LISTEN_PORT}"
 readonly UPSTREAM_HOST="$CODEX_PROXY_UPSTREAM_HOST"
 readonly UPSTREAM_PORT="$CODEX_PROXY_UPSTREAM_PORT"
 readonly RELAY_CA="$(codex_proxy_effective_ca)"
-CODEX_BINARY="$(codex_proxy_resolve_bundled_codex "$CODEX_PROXY_CHATGPT_APP_PATH")" || exit 1
-readonly CODEX_BINARY
 readonly NO_PROXY_VALUE="localhost,127.0.0.1,::1"
 readonly -a AMBIENT_PROXY_UNSET_ARGS=(
   -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy
@@ -191,12 +189,12 @@ probe_websocket_upgrade() {
   esac
 }
 
-if ! /usr/bin/nc -z "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
+if ! /usr/bin/nc -z -G 3 "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
   print -u2 "Upstream HTTP proxy is not listening on ${UPSTREAM_HOST}:${UPSTREAM_PORT}"
   exit 1
 fi
 
-if ! /usr/bin/nc -z "$RELAY_HOST" "$RELAY_PORT" >/dev/null 2>&1; then
+if ! /usr/bin/nc -z -G 3 "$RELAY_HOST" "$RELAY_PORT" >/dev/null 2>&1; then
   print -u2 "Codex relay is not listening on ${RELAY_HOST}:${RELAY_PORT}"
   exit 1
 fi
@@ -204,6 +202,18 @@ fi
 if [[ ! -r "$RELAY_CA" ]]; then
   print -u2 "Codex relay CA is not readable: $RELAY_CA"
   exit 1
+fi
+
+# Validate the configured trust bundle locally without contacting a remote
+# service. Actual origin TLS verification remains enabled on all requests.
+if ! /usr/bin/openssl x509 -in "$RELAY_CA" -noout >/dev/null 2>&1; then
+  print -u2 "Codex relay CA is not a readable certificate bundle: $RELAY_CA"
+  exit 1
+fi
+
+if [[ "$CHECK_MODE" == "--local-only" ]]; then
+  print "Local proxy listeners and CA bundle are available."
+  exit 0
 fi
 
 set +e
@@ -223,6 +233,8 @@ if [[ "$CHECK_MODE" == "--http-only" ]]; then
   exit 0
 fi
 
+CODEX_BINARY="$(codex_proxy_resolve_bundled_codex "$CODEX_PROXY_CHATGPT_APP_PATH")" || exit 1
+readonly CODEX_BINARY
 if [[ ! -x "$CODEX_BINARY" ]]; then
   print -u2 "Bundled Codex binary is missing: $CODEX_BINARY"
   exit 2

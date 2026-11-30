@@ -48,13 +48,14 @@ tail -n 80 "$RUNTIME/relay.log"
 
 ## 3. 健康检查失败
 
-先执行轻量探针：
+普通启动只要求代理监听和 CA 证书包正常。先执行本地检查，再按需执行 HTTPS 探针：
 
 ```bash
+bin/proxy-health.sh --config "$CONFIG" --local-only
 bin/proxy-health.sh --config "$CONFIG" --http-only
 ```
 
-再执行完整探针：
+再按需执行完整探针：
 
 ```bash
 bin/proxy-health.sh --config "$CONFIG" --full

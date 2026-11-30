@@ -117,11 +117,12 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --status
 健康检查：
 
 ```bash
+bin/proxy-health.sh --config "$CONFIG" --local-only
 bin/proxy-health.sh --config "$CONFIG" --http-only
 bin/proxy-health.sh --config "$CONFIG" --full
 ```
 
-`--full` 会运行 bundled Codex `doctor --json --no-color` 和若干 HTTP/WebSocket 探针；这不等于 Remote 或图片业务验收。
+`--local-only` 只验证 upstream/relay 监听端口和 CA 证书包；正常启动使用此模式。远端 HTTPS/WebSocket 探针是按需诊断：`--http-only` 检查 HTTPS，`--full` 还运行 Codex doctor 和 WebSocket 端点检查。诊断失败不阻断正常启动。
 
 网络审计：
 

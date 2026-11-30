@@ -1,5 +1,9 @@
 """Guard live relay startup and process verification against observed regressions."""
 import pathlib
+import os
+import socketserver
+import tempfile
+import threading
 import subprocess
 import unittest
 
@@ -45,6 +49,69 @@ class RelayRegressionTests(unittest.TestCase):
         )
         self.assertNotIn("env_value", LAUNCHER)
 
+
+
+class LocalHealthTests(unittest.TestCase):
+    def test_start_relay_and_launcher_keep_remote_probes_opt_in(self):
+        self.assertIn('"$HEALTH_SCRIPT" --config "$CONFIG_PATH" --local-only', RELAY)
+        self.assertNotIn('"$HEALTH_SCRIPT" --config "$CONFIG_PATH" --http-only', RELAY)
+        self.assertIn('if [[ "$full_diagnostics" == "true" ]]; then', LAUNCHER)
+        self.assertIn('preflight) preflight true', LAUNCHER)
+        self.assertNotIn('probe_websocket_upgrade "chatgpt.com root"',
+                         (ROOT / "bin/proxy-health.sh").read_text())
+
+    def test_local_checks_work_without_remote_http_and_reject_invalid_local_state(self):
+        # Dummy listening sockets close immediately: TCP is available, HTTP is not.
+        class CloseConnection(socketserver.BaseRequestHandler):
+            def handle(self):
+                pass
+
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
+            root = pathlib.Path(tmp)
+            for relative in ("mitmdump", "ChatGPT.app/Contents/MacOS/ChatGPT",
+                             "ChatGPT.app/Contents/Resources/codex-cli/bin/codex"):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+                path.chmod(0o700)
+            ca = root / "mitmproxy/mitmproxy-ca-cert.pem"
+            ca.parent.mkdir()
+            cfg = root / "config.conf"
+            with socketserver.TCPServer(("127.0.0.1", 0), CloseConnection) as upstream, \
+                 socketserver.TCPServer(("127.0.0.1", 0), CloseConnection) as relay:
+                for server in (upstream, relay):
+                    threading.Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    cfg.write_text(f"UPSTREAM_PROXY_URL=http://127.0.0.1:{upstream.server_address[1]}\n"
+                                   f"LISTEN_HOST=127.0.0.1\nLISTEN_PORT={relay.server_address[1]}\n"
+                                   f"MITMDUMP_PATH={root / 'mitmdump'}\n"
+                                   f"CHATGPT_APP_PATH={root / 'ChatGPT.app/Contents/MacOS/ChatGPT'}\n"
+                                   "PASSTHROUGH_REGEX=\n")
+                    cfg.chmod(0o600)
+                    def run(mode):
+                        return subprocess.run(
+                            ["/bin/zsh", str(ROOT / "bin/proxy-health.sh"),
+                             "--config", str(cfg), mode],
+                            env={**os.environ, "CODEX_PROXY_HOME": str(root)},
+                            capture_output=True, text=True, timeout=25)
+                    ca.write_bytes(pathlib.Path("/etc/ssl/cert.pem").read_bytes())
+                    local = run("--local-only")
+                    self.assertEqual(local.returncode, 0, local.stderr)
+                    remote = run("--http-only")
+                    self.assertNotEqual(remote.returncode, 0, remote.stdout)
+                    ca.write_text("not a certificate")
+                    self.assertNotEqual(run("--local-only").returncode, 0)
+                    ca.unlink()
+                    self.assertNotEqual(run("--local-only").returncode, 0)
+                    ca.write_bytes(pathlib.Path("/etc/ssl/cert.pem").read_bytes())
+                    relay.shutdown()
+                    relay.server_close()
+                    result = run("--local-only")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("not listening", result.stderr)
+                finally:
+                    upstream.shutdown()
+                    relay.shutdown()
 
 class AntigravityProxyRegressionTests(unittest.TestCase):
     def test_launcher_routes_browser_and_node_background_traffic(self):

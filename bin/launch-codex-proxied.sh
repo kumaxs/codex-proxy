@@ -868,7 +868,7 @@ preflight() {
     return 1
   fi
 
-  if ! /usr/bin/nc -z "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
+  if ! /usr/bin/nc -z -G 3 "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
     log_error "Upstream HTTP proxy is not listening on ${UPSTREAM_HOST}:${UPSTREAM_PORT}."
     return 1
   fi
@@ -886,8 +886,8 @@ preflight() {
   # Slow, version-sensitive HTTPS/WebSocket probes are opt-in diagnostics,
   # never a prerequisite for starting the configured proxy path.
   if [[ "$full_diagnostics" == "true" ]]; then
-    /bin/zsh "$PROXY_HEALTH" --config "$CONFIG_PATH" --full >/dev/null || {
-      log_error "Optional HTTPS/WebSocket diagnostics failed. ChatGPT launch is still available; check proxy configuration or update Codex Proxy if features fail."
+    /bin/zsh "$PROXY_HEALTH" --config "$CONFIG_PATH" --full || {
+      log_warn "Optional HTTPS/WebSocket diagnostics failed. ChatGPT launch is still available; check proxy configuration or update Codex Proxy if features fail."
       return 1
     }
   fi
@@ -908,14 +908,14 @@ status() {
   local rc=0
   local process_rc
 
-  if /usr/bin/nc -z "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
+  if /usr/bin/nc -z -G 3 "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
     log_info "Upstream ${UPSTREAM_HOST}:${UPSTREAM_PORT} is listening."
   else
     log_error "Upstream ${UPSTREAM_HOST}:${UPSTREAM_PORT} is unavailable."
     rc=1
   fi
 
-  if /usr/bin/nc -z "$RELAY_BIND_HOST" "$RELAY_PORT" >/dev/null 2>&1; then
+  if /usr/bin/nc -z -G 3 "$RELAY_BIND_HOST" "$RELAY_PORT" >/dev/null 2>&1; then
     log_info "Relay ${RELAY_BIND_HOST}:${RELAY_PORT} is listening."
   else
     log_error "Relay ${RELAY_BIND_HOST}:${RELAY_PORT} is unavailable."

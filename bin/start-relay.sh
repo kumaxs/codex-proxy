@@ -100,7 +100,7 @@ readonly LAUNCH_DOMAIN="gui/${CURRENT_UID}"
 readonly SERVICE_TARGET="${LAUNCH_DOMAIN}/${RELAY_LABEL}"
 
 is_port_listening() {
-  /usr/bin/nc -z "$PROXY_LISTEN_HOST" "$PROXY_LISTEN_PORT" >/dev/null 2>&1
+  /usr/bin/nc -z -G 3 "$PROXY_LISTEN_HOST" "$PROXY_LISTEN_PORT" >/dev/null 2>&1
 }
 
 get_launchctl_pid() {
@@ -395,8 +395,8 @@ verify_active_relay() {
     return 1
   fi
 
-  if ! /bin/zsh "$HEALTH_SCRIPT" --config "$CONFIG_PATH" --http-only >/dev/null 2>&1; then
-    print -u2 "[ERROR] Relay HTTP health check failed; see ${CODEX_PROXY_RUNTIME_HOME}/relay.log"
+  if ! /bin/zsh "$HEALTH_SCRIPT" --config "$CONFIG_PATH" --local-only >/dev/null; then
+    print -u2 "[ERROR] Relay local requirements check failed; see ${CODEX_PROXY_RUNTIME_HOME}/relay.log"
     return 1
   fi
   return 0
@@ -480,7 +480,7 @@ else
   fi
 fi
 
-if ! /usr/bin/nc -z "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
+if ! /usr/bin/nc -z -G 3 "$UPSTREAM_HOST" "$UPSTREAM_PORT" >/dev/null 2>&1; then
   print -u2 "[ERROR] Upstream proxy is not listening on ${UPSTREAM_HOST}:${UPSTREAM_PORT}."
   exit 1
 fi

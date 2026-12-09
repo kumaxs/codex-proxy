@@ -606,7 +606,7 @@ verify_current() {
     pages_proxy verify --pid "${main_pids[1]}"
     case $? in
       0) ;;
-      2) log_warn "This ChatGPT build has no validated Page adapter; Pages are NOT verified." ;;
+      2) log_info "Pages adapter is unsupported on this ChatGPT build; Chromium/CLI paths remain in use." ;;
       *) log_error "Page realtime adapter is not active for this ChatGPT process."; return 1 ;;
     esac
   fi
@@ -896,7 +896,7 @@ preflight() {
     pages_proxy check
     case $? in
       0) ;;
-      2) log_warn "Updated ChatGPT: retaining Chromium/CLI proxy; Pages require revalidation." ;;
+      2) log_info "Pages adapter unavailable for this ChatGPT build; Chromium/CLI proxy remains active." ;;
       *) log_warn "Pages compatibility check could not complete. Continuing with configured proxy; revalidate Pages or update Codex Proxy if necessary." ;;
     esac
   fi

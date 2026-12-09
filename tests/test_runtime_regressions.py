@@ -42,6 +42,30 @@ class RelayRegressionTests(unittest.TestCase):
         )
         self.assertEqual(proc.stdout.strip(), "no-listener")
 
+    def test_healthy_relay_is_reused_without_a_restart(self):
+        self.assertIn("RESTART_RELAY=0", RELAY)
+        self.assertIn("--restart)", RELAY)
+        self.assertIn(
+            "job_loaded == 1 && ${#listener_pids[@]} == 1 && RESTART_RELAY == 0",
+            RELAY,
+        )
+        self.assertIn(
+            'if verify_active_relay; then\n    print "[INFO] Relay is healthy',
+            RELAY,
+        )
+        self.assertLess(
+            RELAY.index('if verify_active_relay; then\n    print "[INFO] Relay is healthy'),
+            RELAY.index("if ! ensure_chatgpt_bundle_clear; then"),
+        )
+        self.assertIn('if ! /bin/launchctl kickstart -k "$SERVICE_TARGET"', RELAY)
+        self.assertIn("for attempt in {1..60}; do", RELAY)
+        self.assertIn("/bin/sleep 1", RELAY)
+
+    def test_relay_raises_only_its_own_fd_limit(self):
+        relay_worker = (ROOT / "bin/relay.sh").read_text()
+        self.assertIn("ulimit -Sn 4096", relay_worker)
+        self.assertIn("using the inherited limit", relay_worker)
+
     def test_build_verification_uses_existing_exact_env_check(self):
         self.assertIn(
             'command_has_exact_env "$env_command" "CODEX_PROXY_APP_BUILD" "$installed_build"',
@@ -56,6 +80,8 @@ class LocalHealthTests(unittest.TestCase):
         self.assertIn('"$HEALTH_SCRIPT" --config "$CONFIG_PATH" --local-only', RELAY)
         self.assertNotIn('"$HEALTH_SCRIPT" --config "$CONFIG_PATH" --http-only', RELAY)
         self.assertIn('if [[ "$full_diagnostics" == "true" ]]; then', LAUNCHER)
+        self.assertIn('log_info "Pages adapter unavailable for this ChatGPT build', LAUNCHER)
+        self.assertIn('log_info "Pages adapter is unsupported on this ChatGPT build', LAUNCHER)
         self.assertIn('preflight) preflight true', LAUNCHER)
         self.assertNotIn('probe_websocket_upgrade "chatgpt.com root"',
                          (ROOT / "bin/proxy-health.sh").read_text())

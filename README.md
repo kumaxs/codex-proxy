@@ -106,7 +106,7 @@ CONFIG="$RUNTIME/config/codex-proxy.conf"
 bin/start-relay.sh --config "$CONFIG"
 ```
 
-`start-relay.sh` 会拒绝未知端口监听者；job 未加载时才 bootstrap，已加载且 plist/label/PID 身份全部匹配时会受控 kickstart，使配置修改确实生效。因为 kickstart 会短暂重启 relay，它在任何 launchd 动作前都会拒绝仍在运行的 ChatGPT/Codex；请先退出应用。完成后它会重新核对唯一监听 PID 和 HTTP 健康状态。
+`start-relay.sh` 会拒绝未知端口监听者；job 未加载时 bootstrap，已有且健康的 relay 直接复用。仅在已知 relay 不健康时执行受控恢复；配置修改后显式加 `--restart` 才会重启并应用新配置。执行 launchd 重启动作前会确认 ChatGPT/Codex 已退出，之后核对唯一监听 PID 和本地健康状态。
 
 查看当前 upstream、relay 和 ChatGPT/Codex 进程状态：
 

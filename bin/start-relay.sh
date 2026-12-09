@@ -7,10 +7,11 @@ SCRIPT_DIR="${0:A:h}"
 source "$SCRIPT_DIR/../lib/config.sh"
 
 CONFIG_PATH=""
+RESTART_RELAY=0
 
 usage() {
   cat <<'EOF_USAGE'
-用法: start-relay.sh [--config PATH]
+用法: start-relay.sh [--config PATH] [--restart]
 EOF_USAGE
 }
 
@@ -30,6 +31,10 @@ if (( $# > 0 )); then
           exit 64
         fi
         shift 2
+        ;;
+      --restart)
+        RESTART_RELAY=1
+        shift
         ;;
       -h|--help)
         usage
@@ -408,7 +413,9 @@ wait_for_relay_after_action() {
   local launchctl_pid
   local attempt
 
-  for attempt in {1..80}; do
+  # mitmdump may take tens of seconds to bind after launchd has spawned it.
+  # This wait runs only on first start, recovery, or an explicit --restart.
+  for attempt in {1..60}; do
     if ! collect_listener_pids; then
       return 1
     fi
@@ -420,7 +427,7 @@ wait_for_relay_after_action() {
         return 0
       fi
     fi
-    /bin/sleep 0.1
+    /bin/sleep 1
   done
 
   return 1
@@ -487,6 +494,17 @@ fi
 
 if ! ensure_no_install_transaction; then
   exit 1
+fi
+
+# launchd KeepAlive preserves a healthy relay across ChatGPT sessions.
+# Normal app launches reuse the verified listener instead of restarting it.
+# --restart remains available when applying an explicit config change.
+if (( job_loaded == 1 && ${#listener_pids[@]} == 1 && RESTART_RELAY == 0 )); then
+  if verify_active_relay; then
+    print "[INFO] Relay is healthy at ${PROXY_LISTEN_HOST}:${PROXY_LISTEN_PORT} (reused existing listener)."
+    exit 0
+  fi
+  print -u2 "[WARN] Existing relay is unhealthy; attempting one controlled restart."
 fi
 
 if ! ensure_chatgpt_bundle_clear; then

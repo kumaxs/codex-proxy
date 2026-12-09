@@ -192,6 +192,12 @@ if ! codex_proxy_assert_no_install_transaction; then
   exit 1
 fi
 
+# launchd defaults to 256 file descriptors on this host.  Long-lived HTTP/2
+# relay connections may exceed that limit; raise only this relay process.
+if ! ulimit -Sn 4096 2>/dev/null; then
+  print -u2 "[WARN] Unable to raise relay file descriptor soft limit; using the inherited limit."
+fi
+
 # The relay must never inherit a user's ambient proxy/bypass settings.  Keep
 # the custom test hook (if present) intact while removing common HTTP,
 # SOCKS/WebSocket, Git, npm, and bypass-variable variants.

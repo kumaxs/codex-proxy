@@ -44,7 +44,7 @@ bin/start-relay.sh --config "$CONFIG"
 tail -n 80 "$RUNTIME/relay.log"
 ```
 
-如果你在安装时使用了非默认端口或 host，以 `config/codex-proxy.conf` 为准，不要把 `29759` 硬编码到后续探针中。`start-relay.sh` 会拒绝不属于本项目精确 label/PID 的 listener；对已加载且身份匹配的 relay job 会受控 kickstart，以确保配置修改生效。它不会启动 ChatGPT。
+如果你在安装时使用了非默认端口或 host，以 `config/codex-proxy.conf` 为准，不要把 `29759` 硬编码到后续探针中。`start-relay.sh` 会拒绝不属于本项目精确 label/PID 的 listener；已加载且健康的 relay 直接复用。只有添加 `--restart` 才主动重启以应用配置修改，异常的已知 relay 可执行一次受控恢复。它不会启动 ChatGPT。
 
 ## 3. 健康检查失败
 
@@ -167,7 +167,7 @@ Remote 和图片必须由真实业务操作验证，例如在目标工作区中�
 --ignore-hosts <PASSTHROUGH_REGEX>
 ```
 
-这是 mitmproxy 的 ignore-hosts 主机正则语义：匹配后跳过 TLS interception，但不触发 launcher 的 ChatGPT 直连回退；匹配后的具体转发方式由当前 mitmproxy mode 决定。空值则不传参数。修改 config 后，重新运行 `bin/start-relay.sh --config "$CONFIG"`；它会对身份匹配的已加载 job 受控 kickstart，然后再检查 `$RUNTIME/relay.log`。
+这是 mitmproxy 的 ignore-hosts 主机正则语义：匹配后跳过 TLS interception，但不触发 launcher 的 ChatGPT 直连回退；匹配后的具体转发方式由当前 mitmproxy mode 决定。空值则不传参数。修改 config 后，运行 `bin/start-relay.sh --config "$CONFIG" --restart`；它会对身份匹配的已加载 job 受控 kickstart，然后再检查 `$RUNTIME/relay.log`。
 
 ## 9. 查看进程状态或启动 ChatGPT
 

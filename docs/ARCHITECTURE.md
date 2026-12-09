@@ -63,7 +63,7 @@ no_proxy=localhost,127.0.0.1,::1
 ## LaunchAgent 与失败路径
 
 - `scripts/install.sh` 默认 `--no-start`，只安装 runtime、应用和 plist，不改变 launchd 中已有 job。
-- 使用 `--start`，或随后执行 `bin/start-relay.sh --config <绝对路径>`，才会改变 relay job。`start-relay.sh` 对未加载的精确 plist 执行 bootstrap；对已加载且 listener/PID/launchd path 身份匹配的 job 执行受控 kickstart，从而应用当前配置。因为 kickstart 会重启 relay，ChatGPT/Codex 仍运行时该动作会被拒绝。未知 listener 一律拒绝，不会被杀掉。
+- 使用 `--start`，或随后执行 `bin/start-relay.sh --config <绝对路径>`，才会改变 relay job。`start-relay.sh` 对未加载的精确 plist 执行 bootstrap，已有健康 job 直接复用；已知异常的 relay 执行一次受控恢复。配置更新用 `--restart` 显式 kickstart。ChatGPT/Codex 仍运行时拒绝重启动作。未知 listener 一律拒绝，不会被杀掉。
 - plist 的 `KeepAlive=true` 只维持 `relay.sh`；ChatGPT/Codex 没有 KeepAlive、自动循环重启或“看门狗”。
 - `launch-codex-proxied.sh` 在正常启动时只要求 upstream/relay 与本机配置可用；较慢的 HTTPS/WebSocket 诊断移至手动 `--preflight`。启动后的进程与网络覆盖检查如不完整，仅告警并保留显式代理，不尝试 direct-launch fallback。
 - postflight 无法确认覆盖时不会自动 TERM 或返回启动失败；可手动 `--verify-current` 诊断，真实直连问题仍需修复。

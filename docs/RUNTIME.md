@@ -62,7 +62,7 @@ plist label 是 `io.github.kumaxs.codex-proxy-relay`，默认包含 `RunAtLoad=t
 
 - `--no-start`：安装后 plist 已写入，但不 bootstrap/kickstart；
 - `--start`：安装事务完成后 bootstrap 新 job；
-- `bin/start-relay.sh --config <CONFIG>`：未加载时 bootstrap；已加载且身份匹配时受控 kickstart，以应用当前配置；未知 listener 会被拒绝。为避免中断活动连接，ChatGPT/Codex 仍运行时不会执行 bootstrap/kickstart。动作后验证唯一 listener、launchd PID 和 HTTP health；
+- `bin/start-relay.sh --config <CONFIG>`：未加载时 bootstrap，已有且健康的 relay 直接复用；已知服务异常时受控恢复。修改配置后用 `--restart` 显式重启应用配置；未知 listener 会被拒绝。ChatGPT/Codex 仍运行时不会执行重启动作；验证唯一 listener、launchd PID 和本地健康状态；
 - relay 可由 launchd KeepAlive 拉起；ChatGPT/Codex 不受该 KeepAlive 影响；
 - `scripts/uninstall.sh` 会先 bootout relay job，再移除目标文件。
 

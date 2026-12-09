@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Process-scoped Space Page transport. No app bundle changes or token logging.
+"""Legacy build 12776 Space Page transport. No bundle changes or token logging.
 
 Normal launches use a private CDP pipe (no debug TCP listener). Attach mode is
 only for a pre-existing, verified loopback debug session during deployment.
 """
 import argparse
-import hashlib
 import fcntl
 import json
 import os
@@ -15,7 +14,6 @@ import queue
 import re
 import signal
 import ssl
-import struct
 import subprocess
 import tempfile
 import threading
@@ -25,14 +23,6 @@ import urllib.request
 import websocket
 
 BUILD = "12776"  # ChatGPT 26.930.21537: validated renderer transport call site.
-# Exact app.asar fingerprints for builds whose Page realtime uses Chromium's
-# native WebSocket. Unknown builds remain fail-closed and are not injected.
-NATIVE_BROWSER_ASSETS = {
-    "20770": ("webview/assets/app-initial-90eb42395b7d.js",
-              "292e673df7d1088354e54573a1183b343dfd2814eebd8e6d6281704db76368e3"),
-    "21421": ("webview/assets/app-initial-c95ddb62696e.js",
-              "6f063d287dbd012293d866f6578bc2703ab11d75b53a00273c45e36df32ce75c"),
-}
 SCRIPT_PATTERN = r"/assets/app-initial-60d038a052d7\.js$"
 LINE, COLUMN = 1602, 143900
 BINDING = "__codexPageProxySend"
@@ -85,45 +75,6 @@ def proxy_address(url):
     if u.scheme != "http" or not u.hostname or u.username is not None or u.password is not None or u.path not in ("", "/") or u.query or u.fragment:
         raise ValueError("Page transport currently requires a credential-free HTTP upstream")
     return u.hostname, u.port or 80
-
-
-def native_browser_supported(app, build):
-    """Validate the exact Page WebSocket asset fingerprint for an allowlisted build.
-
-    These builds use Chromium's native new WebSocket(), which honors
-    --proxy-server. Never inject the legacy Node adapter into this renderer.
-    """
-    expected = NATIVE_BROWSER_ASSETS.get(str(build))
-    if expected is None:
-        return False
-    asset_path, expected_sha256 = expected
-    archive = app.parent.parent / "Resources" / "app.asar"
-    try:
-        with archive.open("rb") as src:
-            if struct.unpack("<I", src.read(4))[0] != 4:
-                return False
-            src.seek(12)
-            header_len = struct.unpack("<I", src.read(4))[0]
-            if not 0 < header_len <= 8 * 1024 * 1024:
-                return False
-            header = json.loads(src.read(header_len))
-            asset = header["files"]
-            for part in asset_path.split("/"):
-                asset = asset[part]
-                if "files" in asset:
-                    asset = asset["files"]
-            size, offset = int(asset["size"]), int(asset["offset"])
-            if not 0 < size <= 16 * 1024 * 1024 or offset < 0:
-                return False
-            src.seek(16 + header_len + offset)
-            data = src.read(size)
-        return (
-            hashlib.sha256(data).hexdigest() == expected_sha256
-            and b"new WebSocket(a.toString(),o)" in data
-            and b"pages-realtime-room." in data
-        )
-    except (OSError, ValueError, KeyError, TypeError, struct.error, UnicodeError):
-        return False
 
 
 def identity(pid, app):
@@ -426,22 +377,9 @@ def main():
     args = parser.parse_args()
     with open(args.app.parent.parent / "Info.plist", "rb") as f:
         build = str(plistlib.load(f)["CFBundleVersion"])
-    proxy_address(args.proxy)
-    native_browser = native_browser_supported(args.app, build)
-    if native_browser:
-        # This verified build implements Page realtime with the normal browser socket.
-        # Its Chromium proxy is checked by the launcher; no CDP injection is needed.
-        if args.mode == "launch":
-            extra = args.app_args[1:] if args.app_args[:1] == ["--"] else args.app_args
-            os.execve(str(args.app), [str(args.app), *extra], dict(os.environ))
-        print("[PAGES] native Chromium Page WebSocket call site verified for build " + build + "; actual Page content still requires business acceptance", flush=True)
-        return
     if build != BUILD:
-        print("[PAGES] unsupported ChatGPT build or asset " + build + "; Page adaptation disabled, Chromium/CLI proxy remains available", flush=True)
-        if args.mode == "launch":
-            extra = args.app_args[1:] if args.app_args[:1] == ["--"] else args.app_args
-            os.execve(str(args.app), [str(args.app), *extra], dict(os.environ))
-        raise SystemExit(2)
+        raise ValueError("Legacy Page companion only supports its pinned build")
+    proxy_address(args.proxy)
     if args.mode == "check":
         print("[PAGES] runtime and ChatGPT build supported")
         return

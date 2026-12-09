@@ -41,6 +41,8 @@ sequenceDiagram
 
 `UPSTREAM_PROXY_URL` 必须是 `http://` 或 `https://` authority，且不能有 userinfo、路径、查询或片段。relay 监听地址必须是 loopback，默认 `127.0.0.1:29759`；`LISTEN_PORT` 可以调整，但所有进程和探针必须使用同一配置。
 
+Codex Proxy 与 Antigravity Proxy 共用 `UPSTREAM_PROXY_URL`。本机或经受管隧道连接的同一上游由设备配置指定；Chromium 直接使用该上游，CLI/Node 经本机 relay 再转发到该上游。不要将 macOS 默认代理或 PAC 作为隐式备用出口，保持系统代理配置独立。
+
 ## 进程级环境边界
 
 launcher 为本次 ChatGPT/Codex 启动设置：

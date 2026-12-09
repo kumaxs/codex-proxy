@@ -1,10 +1,10 @@
 import importlib.util
-import hashlib
 import json
 import pathlib
+import plistlib
+import sys
 import queue
 import ssl
-import struct
 import tempfile
 import threading
 import unittest
@@ -49,50 +49,23 @@ class EndpointTests(unittest.TestCase):
         for url in ['socks5://localhost:1', 'http://u:p@localhost:1', 'http://localhost:1/path']:
             with self.assertRaises(ValueError): module.proxy_address(url)
 
-class NativeBrowserTests(unittest.TestCase):
-    def make_asar(self, asset_path, script):
-        temp = tempfile.TemporaryDirectory()
-        contents = pathlib.Path(temp.name) / 'ChatGPT.app' / 'Contents'
-        (contents / 'Resources').mkdir(parents=True)
-        (contents / 'MacOS').mkdir()
-        app = contents / 'MacOS' / 'ChatGPT'
-        node = {'files': {}}
-        cursor = node['files']
-        parts = asset_path.split('/')
-        for part in parts[:-1]:
-            cursor[part] = {'files': {}}
-            cursor = cursor[part]['files']
-        cursor[parts[-1]] = {'size': len(script), 'offset': '0'}
-        data = json.dumps(node).encode('utf-8')
-        asar = contents / 'Resources' / 'app.asar'
-        asar.write_bytes(struct.pack('<IIII', 4, len(data) + 4,
-                                     len(data), len(data)) + data + script)
-        return temp, app, asar
-
-    def test_exact_native_browser_assets_for_each_allowlisted_build(self):
-        # The same strict parser must recognize both exact production assets.
-        script = b'pages-realtime-room. -- new WebSocket(a.toString(),o)'
-        for build, (asset_path, _) in module.NATIVE_BROWSER_ASSETS.items():
-            with self.subTest(build=build):
-                temp, app, asar = self.make_asar(asset_path, script)
-                try:
-                    expected = dict(module.NATIVE_BROWSER_ASSETS)
-                    expected[build] = (asset_path, hashlib.sha256(script).hexdigest())
-                    with patch.object(module, 'NATIVE_BROWSER_ASSETS', expected):
-                        self.assertTrue(module.native_browser_supported(app, build))
-                        # A one-byte modification must not accidentally enable the path.
-                        asar.write_bytes(asar.read_bytes()[:-1] + b'x')
-                        self.assertFalse(module.native_browser_supported(app, build))
-                finally:
-                    temp.cleanup()
-
-    def test_unknown_build_fails_closed(self):
-        self.assertFalse(module.native_browser_supported(
-            pathlib.Path('/missing/Contents/MacOS/ChatGPT'), '99999'))
-
-    def test_missing_archive_fails_closed(self):
-        self.assertFalse(module.native_browser_supported(
-            pathlib.Path('/missing/Contents/MacOS/ChatGPT'), '21421'))
+class LegacyBuildTests(unittest.TestCase):
+    def test_companion_accepts_only_the_legacy_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = pathlib.Path(tmp) / 'ChatGPT.app' / 'Contents'
+            (contents / 'MacOS').mkdir(parents=True)
+            app = contents / 'MacOS' / 'ChatGPT'
+            args = ['pages-proxy', '--mode', 'check', '--app', str(app),
+                    '--proxy', 'http://127.0.0.1:29758', '--state', str(contents / 'state.json')]
+            for build in ('12776', '20770', '24141', '28661', '99999'):
+                with self.subTest(build=build):
+                    (contents / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleVersion': build}))
+                    with patch.object(sys, 'argv', args):
+                        if build == module.BUILD:
+                            module.main()
+                        else:
+                            with self.assertRaises(ValueError):
+                                module.main()
 
 
 class FakeSocket:

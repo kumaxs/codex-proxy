@@ -80,11 +80,40 @@ class LocalHealthTests(unittest.TestCase):
         self.assertIn('"$HEALTH_SCRIPT" --config "$CONFIG_PATH" --local-only', RELAY)
         self.assertNotIn('"$HEALTH_SCRIPT" --config "$CONFIG_PATH" --http-only', RELAY)
         self.assertIn('if [[ "$full_diagnostics" == "true" ]]; then', LAUNCHER)
-        self.assertIn('log_info "Pages adapter unavailable for this ChatGPT build', LAUNCHER)
-        self.assertIn('log_info "Pages adapter is unsupported on this ChatGPT build', LAUNCHER)
+        self.assertIn('[[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]', LAUNCHER)
+        self.assertNotIn('Pages adapter is unsupported on this ChatGPT build', LAUNCHER)
         self.assertIn('preflight) preflight true', LAUNCHER)
         self.assertNotIn('probe_websocket_upgrade "chatgpt.com root"',
                          (ROOT / "bin/proxy-health.sh").read_text())
+
+    def test_modern_launch_does_not_depend_on_legacy_page_companion(self):
+        launch = LAUNCHER[LAUNCHER.index("launch_chatgpt() {"):LAUNCHER.index("\npreflight() {")]
+        for build in ("12776", "24141", "28661", "99999"):
+            with self.subTest(build=build), tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
+                root = pathlib.Path(tmp)
+                app = root / "ChatGPT"
+                helper = root / "python3"
+                for executable, marker in ((app, "NATIVE"), (helper, "LEGACY")):
+                    executable.write_text('#!/bin/sh\nprintf "%s\\n" "' + marker +
+                                          '" "$@" "$HTTP_PROXY" "$HTTPS_PROXY"\n')
+                    executable.chmod(0o700)
+                log = root / "launch.log"
+                env = {**os.environ, "TEST_BUILD": build, "CHATGPT_EXECUTABLE": str(app),
+                       "CODEX_PROXY_MITMDUMP_PATH": str(root / "mitmdump"),
+                       "SCRIPT_DIR": str(root), "CODEX_PROXY_RUNTIME_HOME": str(root),
+                       "BROWSER_PROXY_URL": "http://127.0.0.1:29858",
+                       "RELAY_URL": "http://127.0.0.1:29760",
+                       "RELAY_CA": "/etc/ssl/cert.pem", "NO_PROXY_VALUE": "localhost,127.0.0.1,::1",
+                       "LAUNCHER_LOG": str(log)}
+                subprocess.run(["/bin/zsh", "-c",
+                                'set -u; LEGACY_PAGES_BUILD=12776; CLEAR_PROXY_ENV_ARGS=(); '
+                                'installed_chatgpt_build() { print -r -- "$TEST_BUILD"; };\n'
+                                + launch + '\nlaunch_chatgpt; wait'],
+                               env=env, check=True, timeout=10)
+                output = log.read_text()
+                self.assertTrue(output.startswith("LEGACY\n" if build == "12776" else "NATIVE\n"), output)
+                self.assertIn("--proxy-server=http://127.0.0.1:29858", output)
+                self.assertIn("http://127.0.0.1:29760", output)
 
     def test_local_checks_work_without_remote_http_and_reject_invalid_local_state(self):
         # Dummy listening sockets close immediately: TCP is available, HTTP is not.

@@ -172,7 +172,7 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --launch-and-verify
 
 launcher 会验证 ChatGPT 主进程的 `--proxy-server` 参数、Chromium NetworkService 到 configured upstream 的实际 socket，并检查主进程的 `CODEX_APP_SERVER_FORCE_CLI=1` 及 direct-child app-server 代理环境。正常启动只执行必要的代理准备，完整 HTTPS/WebSocket 诊断可手动运行 `preflight`（可能较慢，失败不妨碍正常启动）；不会尝试无代理直连回退。进程生命周期只管理当前 ChatGPT 主进程的后代；独立长期 daemon 持有的 bundle helper 不会阻塞 GUI 重启。
 
-如果客户端已经启动，但 postflight 诊断未能完全确认代理覆盖，launcher 只记录告警并保留已启动的客户端，不发送 TERM，也不会切换为无代理直连。可通过 `verify` 或 `status` 查看情况；更新后 Pages 适配未验证时也仅告警，不阻断普通使用。
+如果客户端已经启动，但 postflight 诊断未能完全确认代理覆盖，launcher 只记录告警并保留已启动的客户端，不发送 TERM，也不会切换为无代理直连。可通过 `verify` 或 `status` 查看情况；新版 Pages 使用客户端原生网络路径，不依赖版本指纹或旧适配器。
 
 本项目不把 CA 写入系统钥匙串，也不修改系统信任库。GUI/Chromium/WebView 直接使用 configured upstream；bundled CLI/app-server 使用 `HTTP_PROXY`/`HTTPS_PROXY` 经本机 relay 转发。relay 对标准 TLS/WSS `:443` 保留源站证书，避免 Rust/CLI WebSocket 因本地 MITM CA 产生 `UnknownIssuer`。新版 app-server 可能移除 `NODE_EXTRA_CA_CERTS`，因此只对该角色放宽这一项。
 
@@ -195,4 +195,4 @@ launcher 会验证 ChatGPT 主进程的 `--proxy-server` 参数、Chromium Netwo
 
 ## Space Page realtime compatibility
 
-ChatGPT 26.1013.40934 / build 20770 and ChatGPT 26.1016.61520 / build 21421 use the native Chromium Page WebSocket. Each build is accepted only when its exact `app.asar` asset path and SHA-256 fingerprint match the allowlist; build 21421 uses `webview/assets/app-initial-c95ddb62696e.js` with SHA-256 `6f063d287dbd012293d866f6578bc2703ab11d75b53a00273c45e36df32ce75c`. These fingerprint checks establish transport compatibility, not successful opening of an authenticated Page document. Older ChatGPT 26.930.21537 / build 12776 needs the process-scoped Page companion in addition to the Chromium/CLI proxy. Install the repository requirements into the same Python environment as `mitmdump`. Normal launches use a private CDP pipe, without changing the official app or opening a debug TCP listener. Unknown updated builds keep the ordinary proxy and explicitly report Pages as unverified. See [the repair and acceptance record](docs/PAGES_REALTIME_FIX_20261003.md), [the 2026-10-22 compatibility update](docs/DEPLOYMENT_20261022.md), and [the 2026-10-23 launcher click-to-launch repair acceptance](docs/DEPLOYMENT_20261023_LAUNCHER_FIX.md).
+Current ChatGPT builds launch directly with the configured Chromium upstream and scoped CLI relay. Pages uses the client's native networking without a build allowlist, asset fingerprint scan, or companion dependency. Only historical build 12776 (ChatGPT 26.930.21537), which required a separate Node WebSocket adapter, uses the pinned legacy companion. The companion retains the original private CDP pipe and its runtime requirements. Native Page open, edit and synchronization are functional acceptance checks, separate from proxy startup. See the [historical repair](docs/PAGES_REALTIME_FIX_20261003.md) and [troubleshooting](docs/TROUBLESHOOTING.md).

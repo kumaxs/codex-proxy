@@ -127,25 +127,13 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --verify-current
 
 排查优先级：稳定且支持长连接的现有 upstream > 修改 upstream 的空闲超时 > **客户端自身已经支持的** WebSocket PING（如受支持 build 的 Page companion）。对未知 ChatGPT/Codex 私有帧格式，不要注入任意文本或应用消息。未登录时，`ws.chatgpt.com` 的 HTTP 401/403/404 只能证明目标可达，不能证明长任务稳定。
 
-## 6.2 2026-10-20 桌面端构建 20770 适配
+## 6.2 Pages 实时文档
 
-构建 20770 的 Pages realtime 已改为 Chromium 内的原生 `new WebSocket()`。适配器验证安装包中 JS 的完整 SHA-256 后使用这一原生实现，不再对未知前端脚本设置 CDP 断点。验证通过只能说明代理路由和代码匹配，不能替代已登录的页面打开。
+当前 ChatGPT 直接使用原生网络实现，沿用同一 Chromium upstream 和 CLI relay。启动器不扫描前端资源指纹，也不要求每次 ChatGPT 更新后登记 build。仅历史 build 12776 使用已验证的专用 Page companion；其他构建不会运行该组件。
 
-在当前 macOS 构建中，Codex `doctor --json` 返回 `checks.network.websocket_reachability.status`，而不是旧版文本 `handshake result`。脚本接受这两类经过确认的结果，同时拒绝返回失败或未知状态的检查。
+Pages 出现问题时，在当前登录账号打开一个临时文档并测试编辑、保存和跨客户端同步；同时核查配置的 upstream 是否可用。代理启动成功和文档业务验收分别记录。
 
-2026-10-20 的对照测试表明，原 relay 对 TLS 443 全量拦截时，未注入本地 CA 的客户端会遇到 `curl 60`；独立的 `--ignore-hosts '.*:443$'` relay 经系统证书验证正常。新装默认进行 TLS 透传，使用系统 CA，既不修改 ChatGPT 官方应用，也不向 macOS 全局证书库加证书。网络质量与上传业务还必须分别验证。
-
-## 6.3 2026-10-22 桌面端构建 21421 适配
-
-ChatGPT 26.1016.61520 / build 21421 的 app.asar 已核验：Pages realtime 使用 Chromium 原生 new WebSocket(a.toString(),o)，并包含 pages-realtime-room. 子协议。对应资源为 webview/assets/app-initial-c95ddb62696e.js，SHA-256 为 6f063d287dbd012293d866f6578bc2703ab11d75b53a00273c45e36df32ce75c。启动器按 build ID、资源路径、完整 SHA-256 和关键调用特征共同验证；不把未知 build 简单加入白名单，也不向该 renderer 注入旧版 Node adapter。
-
-更新代理后先运行：
-
-    bin/launch-codex-proxied.sh --config "$CONFIG" --preflight
-    bin/launch-codex-proxied.sh --config "$CONFIG" --launch-and-verify
-    bin/launch-codex-proxied.sh --config "$CONFIG" --verify-current
-
-看到 native Chromium Page WebSocket call site verified for build 21421 只代表资源指纹与代理进程边界已验证；它不等于已登录 Page 文档成功打开。仍需进行真实页面打开/编辑验收。后续 ChatGPT 更新若再次更换 build 或资源指纹，保持 fail-closed，先检查新 app.asar 的具体实现与内容哈希。
+Codex `doctor --json` 的 WebSocket 检查兼容结构化状态及旧版已确认的握手字段。默认 443 TLS 透传保留源站证书，避免 CLI 使用本地重签发证书产生信任问题。
 
 ## 7. Remote 离线、图片失败或业务结果不一致
 

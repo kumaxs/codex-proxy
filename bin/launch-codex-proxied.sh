@@ -35,6 +35,7 @@ else
 fi
 readonly INSTALL_TRANSACTION_LOCK="/private/tmp/com.github.kumaxs.codex-proxy-install-$(/usr/bin/id -u).lock"
 
+readonly LEGACY_PAGES_BUILD="12776"
 readonly SOCKET_SAMPLE_ROUNDS=8
 readonly SOCKET_SAMPLE_SLEEP_SECONDS="0.5"
 readonly NO_PROXY_VALUE="localhost,127.0.0.1,::1"
@@ -602,15 +603,13 @@ verify_current() {
     log_error "ChatGPT main process identity changed during verification."
     return 1
   }
-  if (( TEST_MODE == 0 )); then
-    pages_proxy verify --pid "${main_pids[1]}"
-    case $? in
-      0) ;;
-      2) log_info "Pages adapter is unsupported on this ChatGPT build; Chromium/CLI paths remain in use." ;;
-      *) log_error "Page realtime adapter is not active for this ChatGPT process."; return 1 ;;
-    esac
+  if (( TEST_MODE == 0 )) && [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
+    pages_proxy verify --pid "${main_pids[1]}" || {
+      log_error "Legacy Page realtime adapter is not active for this ChatGPT process."
+      return 1
+    }
   fi
-  log_info "Chromium/CLI proxy paths verified. See Page adapter status above; actual Page content is a separate check."
+  log_info "Chromium/CLI proxy paths verified. Page document access is a separate functional check."
   return 0
 }
 
@@ -826,10 +825,22 @@ pages_proxy() {
 
 launch_chatgpt() {
   local installed_build
+  local -a app_launch_args=()
   installed_build="$(installed_chatgpt_build)" || {
     log_error "Unable to read the installed ChatGPT build number."
     return 1
   }
+  # Modern builds use the app's native networking with the scoped proxy.
+  # Only the historical build with the known Node transport needs a companion.
+  if [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
+    app_launch_args=(
+      "${CODEX_PROXY_MITMDUMP_PATH:h}/python3" "${SCRIPT_DIR}/pages-realtime-proxy.py" --mode launch
+      --app "$CHATGPT_EXECUTABLE" --proxy "$BROWSER_PROXY_URL"
+      --state "${CODEX_PROXY_RUNTIME_HOME}/pages-status.json" -- "--proxy-server=$BROWSER_PROXY_URL"
+    )
+  else
+    app_launch_args=("$CHATGPT_EXECUTABLE" "--proxy-server=$BROWSER_PROXY_URL")
+  fi
   /usr/bin/nohup /usr/bin/env \
     "${CLEAR_PROXY_ENV_ARGS[@]}" \
     HTTP_PROXY="$RELAY_URL" \
@@ -843,9 +854,7 @@ launch_chatgpt() {
     CODEX_PROXY_APP_BUILD="$installed_build" \
     NO_PROXY="$NO_PROXY_VALUE" \
     no_proxy="$NO_PROXY_VALUE" \
-    "${CODEX_PROXY_MITMDUMP_PATH:h}/python3" "${SCRIPT_DIR}/pages-realtime-proxy.py" --mode launch \
-    --app "$CHATGPT_EXECUTABLE" --proxy "$BROWSER_PROXY_URL" --state "${CODEX_PROXY_RUNTIME_HOME}/pages-status.json" \
-    -- "--proxy-server=$BROWSER_PROXY_URL" >> "$LAUNCHER_LOG" 2>&1 </dev/null &
+    "${app_launch_args[@]}" >> "$LAUNCHER_LOG" 2>&1 </dev/null &
 }
 
 preflight() {
@@ -893,12 +902,11 @@ preflight() {
   fi
 
   if (( TEST_MODE == 0 )); then
-    pages_proxy check
-    case $? in
-      0) ;;
-      2) log_info "Pages adapter unavailable for this ChatGPT build; Chromium/CLI proxy remains active." ;;
-      *) log_warn "Pages compatibility check could not complete. Continuing with configured proxy; revalidate Pages or update Codex Proxy if necessary." ;;
-    esac
+    local installed_build
+    installed_build="$(installed_chatgpt_build)" || return 1
+    if [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
+      pages_proxy check || log_warn "Legacy Pages companion check failed; check runtime dependencies if Pages fail."
+    fi
   fi
   log_info "Proxy launch requirements passed."
   return 0

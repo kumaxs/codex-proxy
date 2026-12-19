@@ -27,6 +27,10 @@ sequenceDiagram
   participant T as 目标服务
 
   User->>C: 显式 launch-and-verify
+  opt 更新后系统启动的版本缺少代理参数
+    C-->>User: 启动器询问是否恢复
+    User->>C: 确认后正常退出，再由启动器重新打开
+  end
   C->>U: Chromium/WebView --proxy-server
   C->>R: Node realtime / Codex app-server HTTP(S) proxy
   A->>R: RunAtLoad；可选 KeepAlive=true
@@ -42,6 +46,12 @@ sequenceDiagram
 `UPSTREAM_PROXY_URL` 必须是 `http://` 或 `https://` authority，且不能有 userinfo、路径、查询或片段。relay 监听地址必须是 loopback，默认 `127.0.0.1:29759`；`LISTEN_PORT` 可以调整，但所有进程和探针必须使用同一配置。
 
 Codex Proxy 与 Antigravity Proxy 共用 `UPSTREAM_PROXY_URL`。本机或经受管隧道连接的同一上游由设备配置指定；Chromium 直接使用该上游，CLI/Node 经本机 relay 再转发到该上游。不要将 macOS 默认代理或 PAC 作为隐式备用出口，保持系统代理配置独立。
+
+## 更新与进程归属
+
+现代版本的启动命令在后台子 shell 中等待本次应用退出。退出后，只有构建号已变化、同一路径只有一个主进程且命令行未指定代理时，才提示恢复。确认后复查代理准备状态、进程身份及代理参数，向该实例请求正常退出。退出成功后复用原配置和启动锁执行 `--launch-and-verify`。
+
+app-server 可以由主进程直接创建，也可以经过一层应用包内的 NodeService 或 Spot。检查父进程归属后仍逐个验证服务的环境和套接字。Chromium 网络服务须由主进程直接创建。
 
 ## 进程级环境边界
 

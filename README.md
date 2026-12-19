@@ -4,6 +4,12 @@
 
 English summary: Codex Proxy is an unofficial macOS utility. Chromium/WebView traffic from the explicitly launched ChatGPT app uses the configured HTTP(S) upstream directly via `--proxy-server`. Bundled Codex CLI/app-server traffic uses the loopback relay (default `127.0.0.1:29759`) and then the same upstream. Current Space/Pages compatibility also forces the app-supported CLI transport for the durable host, avoiding an otherwise direct cloud WebSocket.
 
+## 更新后账户与用量无法加载
+
+ChatGPT 安装更新后可能由 macOS 直接打开，新进程会丢失启动器设置的代理。若系统默认网络无法访问服务，建议在 ChatGPT 的「设置 → 常规」关闭「在空闲时更新应用」，改为方便重启时手动安装。更新检查仍然可用。
+
+通过 Codex Proxy 启动的现代版本退出后，启动器会在一分钟内检查更新。发现新版 ChatGPT 未带代理参数启动时，选择「通过代理重启」即可恢复。选择「稍后」会保留当前窗口，也可以在方便时直接打开 Codex Proxy。详见[故障排查](docs/TROUBLESHOOTING.md)。
+
 ## Antigravity 接入
 
 Antigravity 可复用本项目现有的上游代理和本机 relay。部署及验收步骤见 [docs/ANTIGRAVITY_PROXY.md](docs/ANTIGRAVITY_PROXY.md)。请使用专用的 **Antigravity Proxy.app** 或 `bin/launch-antigravity-proxied.sh` 启动；直接打开原始 Antigravity.app 不会自动继承本项目的进程级代理环境。
@@ -170,7 +176,7 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --launch-and-verify
 
 默认 443 TLS 透传不进行 HTTPS 解密；若用户明确覆盖 PASSTHROUGH_REGEX 以启用 TLS interception，relay 的本地 CA 会重新签发被拦截的 HTTPS，因此 relay 进程及其运行目录对**经过拦截的明文**具有可见性；这包括可能的会话内容、Remote 控制流量或图片请求元数据。请只在你有权审计的设备和网络中运行，不要把 runtime CA 发给他人。
 
-launcher 会验证 ChatGPT 主进程的 `--proxy-server` 参数、Chromium NetworkService 到 configured upstream 的实际 socket，并检查主进程的 `CODEX_APP_SERVER_FORCE_CLI=1` 及 direct-child app-server 代理环境。正常启动只执行必要的代理准备，完整 HTTPS/WebSocket 诊断可手动运行 `preflight`（可能较慢，失败不妨碍正常启动）；不会尝试无代理直连回退。进程生命周期只管理当前 ChatGPT 主进程的后代；独立长期 daemon 持有的 bundle helper 不会阻塞 GUI 重启。
+launcher 会验证 ChatGPT 主进程的 `--proxy-server` 参数、Chromium NetworkService 到 configured upstream 的实际 socket，并检查主进程的 `CODEX_APP_SERVER_FORCE_CLI=1` 及 各个 app-server 的代理环境和父进程。正常启动只执行必要的代理准备，完整 HTTPS/WebSocket 诊断可手动运行 `preflight`（可能较慢，失败不妨碍正常启动）；不会尝试无代理直连回退。进程生命周期只管理当前 ChatGPT 主进程的后代；独立长期 daemon 持有的 bundle helper 不会阻塞 GUI 重启。
 
 如果客户端已经启动，但 postflight 诊断未能完全确认代理覆盖，launcher 只记录告警并保留已启动的客户端，不发送 TERM，也不会切换为无代理直连。可通过 `verify` 或 `status` 查看情况；新版 Pages 使用客户端原生网络路径，不依赖版本指纹或旧适配器。
 

@@ -91,6 +91,12 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --preflight
 
 launcher 在默认 `.*:443$` 透传模式下以系统 CA 设置 `CODEX_CA_CERTIFICATE`、`SSL_CERT_FILE`、`NODE_EXTRA_CA_CERTS`，在旧 MITM 模式下使用 relay CA；同时设置 HTTP(S) proxy 和 `CODEX_APP_SERVER_FORCE_CLI=1`，并移除 `ALL_PROXY`、SOCKS/WS/FTP 及常见 Git/npm 代理覆盖变量。当前桌面端生成的 Codex app-server 可能不保留 `NODE_EXTRA_CA_CERTS`；只要其余代理边界正确，这不再判为故障。项目不会把 CA 安装到系统钥匙串或系统信任库。
 
+### 安装更新后用户名消失，使用情况加载失败
+
+先运行 `"$RUNTIME/bin/launch-codex-proxied.sh" --verify-current`。若提示缺少 Chromium 代理参数，再用 `--list-processes` 检查主进程和 app-server 是否显示 `env-bad`。即使本地 relay 正常，更新程序单独打开的应用也可能使用系统默认网络。
+
+保存当前工作后，选择恢复提示中的「通过代理重启」。未出现提示时直接打开 Codex Proxy 并确认正常退出。随后在「设置 → 使用情况和计费」检查限额和重置时间是否显示。若经常在无人使用时触发，且系统默认网络无法连接服务，可在「设置 → 常规」关闭「在空闲时更新应用」，定期手动安装更新。
+
 ## 5. Space / Pages 页面打不开
 
 新版 Space/Pages 同时使用 Chromium/WebView、Pages API/pub-sub 和一个名为 durable 的 app-server transport。实机确认 durable 默认连接 `wss://codex-cloud-backend.chatgpt.com/`，而当前桌面端对这个生产地址不会自动配置代理，因此在需要代理的网络中会反复 close 1006，并让 Page 创建/打开卡在“正在打开…”。最终方案让 Chromium/WebView 通过 `--proxy-server=<UPSTREAM_PROXY_URL>` 直接使用 configured upstream，并设置应用原生支持的 `CODEX_APP_SERVER_FORCE_CLI=1`，使 durable 改用 bundled CLI/stdio transport；CLI/app-server 的网络继续通过 loopback relay。
@@ -101,7 +107,7 @@ launcher 在默认 `.*:443$` 透传模式下以系统 CA 设置 `CODEX_CA_CERTIF
 bin/launch-codex-proxied.sh --config "$CONFIG" --verify-current
 ```
 
-`--verify-current` 会确认主进程带有正确 `--proxy-server`、Chromium NetworkService 已连接 configured upstream、主进程具有 `CODEX_APP_SERVER_FORCE_CLI=1`，并逐个检查 direct-child Codex app-server 的身份与代理边界。不要使用 `--ignore-certificate-errors`，也不要修改官方 `ChatGPT.app`、重签名应用或扩大系统 CA 信任。
+`--verify-current` 会确认主进程带有正确 `--proxy-server`、Chromium NetworkService 已连接 configured upstream、主进程具有 `CODEX_APP_SERVER_FORCE_CLI=1`，并逐个检查 由主进程直接启动或经应用内 NodeService、Spot 启动的 Codex app-server 的身份与代理边界。不要使用 `--ignore-certificate-errors`，也不要修改官方 `ChatGPT.app`、重签名应用或扩大系统 CA 信任。
 
 如果 `--verify-current` 通过，但 ChatGPT 26.928.31416 出现“Space 能开、Pages 一直加载、页面使用指南提示无法连接/无法打开”，不要继续改代理路由。该版本曾出现 Page checkpoint HTTP 200 后被客户端以 `metadata.checkpoint` schema 不兼容拒绝的 rollout 问题；同一路径在 26.930.21537 已不再复现，`realtime-token` 与 document bootstrap 均为 HTTP 200。
 

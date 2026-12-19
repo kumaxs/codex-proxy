@@ -976,6 +976,33 @@ EOF_SOCK
   fi
   /bin/rm -f "$fixture_root/verify-current.ok"
 
+  # Modern builds spawn app-servers via a bundled NodeService and Spot.
+  local nested_table="$fixture_root/nested.tsv" nested_parents="$fixture_root/nested-parents.tsv"
+  /usr/bin/sed -e 's/^222 111$/222 555/' -e 's/^223 111$/223 556/' "$parent_table" > "$nested_parents"
+  /usr/bin/printf '555 111\n556 111\n' >> "$nested_parents"
+  /bin/cp "$process_table" "$nested_table"
+  /usr/bin/printf '555\t%s --type=utility --utility-sub-type=node.mojom.NodeService\n556\t%s\n' \
+    "$chatgpt_root/Contents/Frameworks/Codex Framework.framework/Versions/1/Helpers/Codex.app/Contents/MacOS/Codex" \
+    "$chatgpt_root/Contents/Resources/Spot.app/Contents/MacOS/Spot" >> "$nested_table"
+  local -a nested_check=(/usr/bin/env CODEX_PROXY_HOME="$runtime_home"
+    CODEX_PROXY_LAUNCHER_TEST_MODE=1 CODEX_PROXY_TEST_PROCESS_TABLE="$nested_table"
+    CODEX_PROXY_TEST_PARENT_TABLE="$nested_parents" CODEX_PROXY_TEST_SOCKET_TABLE="$socket_table"
+    /bin/zsh "$fixture_root/bin/launch-codex-proxied.sh" --config "$cfg_file" --verify-current)
+  if ! "${nested_check[@]}" > /dev/null 2>"$output_file"; then
+    print_fail "launcher should accept bundled NodeService and Spot parents" "$(/usr/bin/tail -n 8 "$output_file")"
+    return 1
+  fi
+  /usr/bin/sed -i '' 's/node.mojom.NodeService/other.mojom.Service/' "$nested_table"
+  if "${nested_check[@]}" >/dev/null 2>&1; then
+    print_fail "launcher should reject an unrecognized intermediary"
+    return 1
+  fi
+  /usr/bin/sed -i '' -e 's/other.mojom.Service/node.mojom.NodeService/' -e '/^222/s/ HTTPS_PROXY=[^ ]* / /' "$nested_table"
+  if "${nested_check[@]}" >/dev/null 2>&1; then
+    print_fail "launcher should check proxy environment under NodeService"
+    return 1
+  fi
+
   /usr/bin/sed -E 's/ --proxy-server=[^ ]+//' "$process_table" > "$fixture_root/main-without-browser-proxy.tsv"
   if CODEX_PROXY_HOME="$runtime_home" \
       CODEX_PROXY_LAUNCHER_TEST_MODE=1 \

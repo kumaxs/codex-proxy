@@ -504,6 +504,25 @@ verify_process_sockets() {
   return 0
 }
 
+# Newer builds also start CLI servers via the bundled Node utility or Spot.
+# Accept only one such hop and keep the server's own env/socket checks.
+valid_app_server_parent() {
+  local pid="$1" main="$2" parent cmd
+  parent="$(parent_pid_for_pid "$pid")" || return 1
+  [[ "$parent" == "$main" ]] && return 0
+  [[ "$(parent_pid_for_pid "$parent")" == "$main" ]] || return 1
+  process_identity_for_pid "$parent" >/dev/null || return 1
+  cmd="$(base_command_for_pid "$parent")" || return 1
+  case "$cmd" in
+    "${CHATGPT_BUNDLE_PREFIX}Frameworks/"*"/Helpers/"*".app/Contents/MacOS/"*)
+      [[ " $cmd " == *" --type=utility "* &&
+         " $cmd " == *" --utility-sub-type=node.mojom.NodeService "* ]] ;;
+    "${CHATGPT_BUNDLE_PREFIX}Resources/Spot.app/Contents/MacOS/Spot" | \
+    "${CHATGPT_BUNDLE_PREFIX}Resources/Spot.app/Contents/MacOS/Spot "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 verify_current() {
   local snapshot record pid base_command env_command main_identity app_server_identity main_command parent_pid
   local -a main_pids=()
@@ -555,7 +574,7 @@ verify_current() {
   }
   main_command="$(base_command_for_pid "${main_pids[1]}")"
   if [[ " $main_command " != *" --proxy-server=${BROWSER_PROXY_URL} "* ]]; then
-    log_error "ChatGPT main process is missing the required Chromium proxy argument."
+    log_error "ChatGPT is missing the Chromium proxy argument. After an update, reopen with Codex Proxy to restore account and usage access."
     return 1
   fi
 
@@ -593,8 +612,8 @@ verify_current() {
       return 1
     fi
     verify_process_sockets "$pid" "Codex app-server" 0 0 || return 1
-    [[ "$(parent_pid_for_pid "$pid" 2>/dev/null)" == "${main_pids[1]}" ]] || {
-      log_error "Codex app-server PID ${pid} is not a direct child of the ChatGPT main process."
+    valid_app_server_parent "$pid" "${main_pids[1]}" || {
+      log_error "Codex app-server PID ${pid} has an unrecognized parent under ChatGPT."
       return 1
     }
   done
@@ -823,6 +842,59 @@ pages_proxy() {
     --state "${CODEX_PROXY_RUNTIME_HOME}/pages-status.json" "${@:2}"
 }
 
+# Wait for this launch only. The updater may replace the bundle and start a
+# fresh, unproxied process through LaunchServices after the old main exits.
+unproxied_update_pid() {
+  local old_build="$1" build snapshot record cmd pid=""
+  build="$(installed_chatgpt_build)" || return 1
+  [[ -n "$build" && "$build" != "$old_build" ]] || return 1
+  snapshot="$(all_bundle_processes)" || return 1
+  while IFS= read -r record; do
+    [[ -n "$record" ]] || continue
+    cmd="$(parse_command "$record")"
+    is_main_command "$cmd" || continue
+    [[ -z "$pid" && " $cmd " != *" --proxy-server"* ]] || return 1
+    pid="$(parse_pid "$record")"
+  done <<< "$snapshot"
+  [[ "$pid" == <-> ]] || return 1
+  process_identity_for_pid "$pid" >/dev/null || return 1
+  print -r -- "$pid"
+}
+
+offer_update_recovery() {
+  local old_build="$1" delay pid identity choice
+  for delay in 2 4 8 16 30; do
+    /bin/sleep "$delay"
+    pid="$(unproxied_update_pid "$old_build")" || continue
+    identity="$(process_identity_for_pid "$pid")" || return 0
+    log_warn "ChatGPT restarted after an update without its proxy. Offering recovery."
+    choice="$(/usr/bin/osascript -e 'button returned of (display dialog "ChatGPT 更新后没有使用代理，账户和用量可能无法加载。保存好工作后，可通过 Codex Proxy 重新打开。" with title "Codex Proxy" buttons {"稍后", "通过代理重启"} default button "稍后" cancel button "稍后" giving up after 600)' 2>/dev/null)" || return 0
+    [[ "$choice" == "通过代理重启" ]] || return 0
+    # Never quit a replacement session or fall back to a direct launch.
+    if preflight && [[ "$(unproxied_update_pid "$old_build")" == "$pid" ]] &&
+       [[ "$(process_identity_for_pid "$pid")" == "$identity" ]] &&
+       quit_updated_app "$pid" && wait_clear 25 &&
+       /bin/zsh "$SELF_PATH" --config "$CONFIG_PATH" --launch-and-verify; then
+      return 0
+    fi
+    /usr/bin/osascript -e 'display notification "恢复未完成，请检查当前会话并打开 Codex Proxy。" with title "Codex Proxy"' || true
+    return 0
+  done
+}
+
+quit_updated_app() {
+  /usr/bin/osascript -l JavaScript - "$1" "$CHATGPT_EXECUTABLE" <<'JXA'
+ObjC.import('AppKit')
+function run(argv) {
+  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]))
+  if (!app || ObjC.unwrap(app.bundleIdentifier) !== 'com.openai.codex' ||
+      ObjC.unwrap(app.executableURL.path) !== argv[1] || !app.terminate) {
+    throw new Error('Cannot request a graceful quit for this ChatGPT instance')
+  }
+}
+JXA
+}
+
 launch_chatgpt() {
   local installed_build
   local -a app_launch_args=()
@@ -841,20 +913,27 @@ launch_chatgpt() {
   else
     app_launch_args=("$CHATGPT_EXECUTABLE" "--proxy-server=$BROWSER_PROXY_URL")
   fi
-  /usr/bin/nohup /usr/bin/env \
-    "${CLEAR_PROXY_ENV_ARGS[@]}" \
-    HTTP_PROXY="$RELAY_URL" \
-    HTTPS_PROXY="$RELAY_URL" \
-    http_proxy="$RELAY_URL" \
-    https_proxy="$RELAY_URL" \
-    CODEX_CA_CERTIFICATE="$RELAY_CA" \
-    SSL_CERT_FILE="$RELAY_CA" \
-    NODE_EXTRA_CA_CERTS="$RELAY_CA" \
-    CODEX_APP_SERVER_FORCE_CLI=1 \
-    CODEX_PROXY_APP_BUILD="$installed_build" \
-    NO_PROXY="$NO_PROXY_VALUE" \
-    no_proxy="$NO_PROXY_VALUE" \
-    "${app_launch_args[@]}" >> "$LAUNCHER_LOG" 2>&1 </dev/null &
+  (
+    trap - EXIT INT TERM
+    trap '' HUP
+    /usr/bin/nohup /usr/bin/env \
+      "${CLEAR_PROXY_ENV_ARGS[@]}" \
+      HTTP_PROXY="$RELAY_URL" \
+      HTTPS_PROXY="$RELAY_URL" \
+      http_proxy="$RELAY_URL" \
+      https_proxy="$RELAY_URL" \
+      CODEX_CA_CERTIFICATE="$RELAY_CA" \
+      SSL_CERT_FILE="$RELAY_CA" \
+      NODE_EXTRA_CA_CERTS="$RELAY_CA" \
+      CODEX_APP_SERVER_FORCE_CLI=1 \
+      CODEX_PROXY_APP_BUILD="$installed_build" \
+      NO_PROXY="$NO_PROXY_VALUE" \
+      no_proxy="$NO_PROXY_VALUE" \
+      "${app_launch_args[@]}"
+    if [[ "${TEST_MODE:-1}" == 0 && "$installed_build" != "$LEGACY_PAGES_BUILD" ]]; then
+      offer_update_recovery "$installed_build"
+    fi
+  ) >> "$LAUNCHER_LOG" 2>&1 </dev/null &
 }
 
 preflight() {

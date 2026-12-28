@@ -4,7 +4,7 @@ English summary: Installation creates a user-scoped runtime, a local relay Launc
 
 ## 菜单栏与双机配置
 
-`~/Applications/Codex Proxy.app` 包含 Swift 可执行文件、连接采样器、跨机转发程序、启动器和支持库。现有 launchd 作业继续使用受管运行目录，命令行入口也保留。面板从本机配置读取路径，无需访问源代码仓库。
+`~/Applications/Codex Proxy.app` 包含 Swift 可执行文件、连接采样器、跨机转发程序、启动器和支持库。现有 launchd 作业继续使用受管运行目录，命令行入口也保留。面板从本机配置读取路径，无需访问源代码仓库。更新启动器不会改变已运行应用的权限归属。正常退出应用并从面板重新启动后，新方式才会生效。
 
 单机使用 `config/codex-proxy.conf`。已经部署跨机转发的用户可在同一目录放置仅当前用户可读写的 `route.json`。两台机器分别设置，不把该文件放进 Git。升级工具匹配现有作业，不会创建新的跨机监听。
 

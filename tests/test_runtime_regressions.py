@@ -1,5 +1,6 @@
 """Guard live relay startup and process verification against observed regressions."""
 import pathlib
+import plistlib
 import os
 import socketserver
 import tempfile
@@ -91,14 +92,21 @@ class LocalHealthTests(unittest.TestCase):
         for build in ("12776", "24141", "28661", "99999"):
             with self.subTest(build=build), tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
                 root = pathlib.Path(tmp)
-                app = root / "ChatGPT"
+                bundle = root / "ChatGPT Test.app"
+                app = bundle / "Contents/MacOS/ChatGPT"
+                app.parent.mkdir(parents=True)
+                app.touch(mode=0o700)
+                (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": app.name}))
+                opener = root / "open"
                 helper = root / "python3"
-                for executable, marker in ((app, "NATIVE"), (helper, "LEGACY")):
+                for executable, marker in ((opener, "NATIVE"), (helper, "LEGACY")):
                     executable.write_text('#!/bin/sh\nprintf "%s\\n" "' + marker +
-                                          '" "$@" "$HTTP_PROXY" "$HTTPS_PROXY"\n')
+                                          '" "$@" "$HTTP_PROXY" "$HTTPS_PROXY" "${ALL_PROXY-unset}"\n')
                     executable.chmod(0o700)
+                config = (ROOT / "lib/config.sh").read_text()
+                native = config[config.index("codex_proxy_open_app() {"):].replace("/usr/bin/open", f'"{opener}"')
                 log = root / "launch.log"
-                env = {**os.environ, "TEST_BUILD": build, "CHATGPT_EXECUTABLE": str(app),
+                env = {**os.environ, "ALL_PROXY": "unwanted", "TEST_BUILD": build, "CHATGPT_EXECUTABLE": str(app),
                        "CODEX_PROXY_MITMDUMP_PATH": str(root / "mitmdump"),
                        "SCRIPT_DIR": str(root), "CODEX_PROXY_RUNTIME_HOME": str(root),
                        "BROWSER_PROXY_URL": "http://127.0.0.1:29858",
@@ -108,12 +116,22 @@ class LocalHealthTests(unittest.TestCase):
                 subprocess.run(["/bin/zsh", "-c",
                                 'set -u; LEGACY_PAGES_BUILD=12776; CLEAR_PROXY_ENV_ARGS=(); '
                                 'installed_chatgpt_build() { print -r -- "$TEST_BUILD"; };\n'
-                                + launch + '\nlaunch_chatgpt; wait'],
+                                + native + "\n" + launch + '\nlaunch_chatgpt; wait'],
                                env=env, check=True, timeout=10)
                 output = log.read_text()
                 self.assertTrue(output.startswith("LEGACY\n" if build == "12776" else "NATIVE\n"), output)
                 self.assertIn("--proxy-server=http://127.0.0.1:29858", output)
                 self.assertIn("http://127.0.0.1:29760", output)
+                if build != "12776":
+                    args = output.splitlines()
+                    self.assertIn("-W", args)
+                    self.assertEqual(args[args.index("-a") + 1], str(bundle))
+                    self.assertEqual(args[args.index("--args") + 1], "--proxy-server=http://127.0.0.1:29858")
+                    for value in ("HTTP_PROXY=http://127.0.0.1:29760", "CODEX_APP_SERVER_FORCE_CLI=1",
+                                  "CODEX_PROXY_APP_BUILD=" + build):
+                        self.assertEqual(args[args.index(value) - 1], "--env")
+                    self.assertEqual(args[-1], "unset")
+
 
     def test_local_checks_work_without_remote_http_and_reject_invalid_local_state(self):
         # Dummy listening sockets close immediately: TCP is available, HTTP is not.
@@ -170,6 +188,8 @@ class LocalHealthTests(unittest.TestCase):
 
 class AntigravityProxyRegressionTests(unittest.TestCase):
     def test_launcher_routes_browser_and_node_background_traffic(self):
+        self.assertIn('codex_proxy_open_app "$APP_EXECUTABLE" launch', ANTIGRAVITY_LAUNCHER)
+        self.assertNotIn('/usr/bin/nohup', ANTIGRAVITY_LAUNCHER)
         self.assertIn('"--proxy-server=$UPSTREAM_URL"', ANTIGRAVITY_LAUNCHER)
         self.assertIn('CODEX_PROXY_APP_BUILD="$APP_BUILD"', ANTIGRAVITY_LAUNCHER)
         self.assertIn('HTTP_PROXY="$RELAY_URL"', ANTIGRAVITY_LAUNCHER)

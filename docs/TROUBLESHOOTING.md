@@ -2,6 +2,10 @@
 
 English summary: Troubleshoot the upstream, loopback relay, process-scoped environment, CA file, and WebSocket probes separately. Use only the repository scripts listed below.
 
+## 权限弹窗显示 `shortcut.previous` 或代理名称
+
+旧快捷入口直接启动 Antigravity 时，macOS 可能把应用和子进程的文件访问归到启动器。入口被移到备份后，弹窗可能显示备份名 `shortcut.previous`。更新后，保存工作并正常退出目标应用，再从 Codex Proxy 菜单启动。只切换窗口或关闭菜单不会改变已有进程的身份。无需给旧入口授权。新会话仍可能收到针对应用自身的正常权限请求。
+
 ## 菜单栏检查
 
 - 找不到图标时从 `~/Applications` 打开 Codex Proxy。图标是分支箭头，异常时变为三角形。若登录后没有出现，检查面板齿轮里的「登录时启动」和系统登录项权限。

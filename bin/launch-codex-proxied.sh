@@ -898,41 +898,39 @@ JXA
 
 launch_chatgpt() {
   local installed_build
-  local -a app_launch_args=()
   installed_build="$(installed_chatgpt_build)" || {
     log_error "Unable to read the installed ChatGPT build number."
     return 1
   }
-  # Modern builds use the app's native networking with the scoped proxy.
-  # Only the historical build with the known Node transport needs a companion.
-  if [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
-    app_launch_args=(
-      "${CODEX_PROXY_MITMDUMP_PATH:h}/python3" "${SCRIPT_DIR}/pages-realtime-proxy.py" --mode launch
-      --app "$CHATGPT_EXECUTABLE" --proxy "$BROWSER_PROXY_URL"
-      --state "${CODEX_PROXY_RUNTIME_HOME}/pages-status.json" -- "--proxy-server=$BROWSER_PROXY_URL"
-    )
-  else
-    app_launch_args=("$CHATGPT_EXECUTABLE" "--proxy-server=$BROWSER_PROXY_URL")
-  fi
+  local -a app_env=(
+    HTTP_PROXY="$RELAY_URL"
+    HTTPS_PROXY="$RELAY_URL"
+    http_proxy="$RELAY_URL"
+    https_proxy="$RELAY_URL"
+    CODEX_CA_CERTIFICATE="$RELAY_CA"
+    SSL_CERT_FILE="$RELAY_CA"
+    NODE_EXTRA_CA_CERTS="$RELAY_CA"
+    CODEX_APP_SERVER_FORCE_CLI=1
+    CODEX_PROXY_APP_BUILD="$installed_build"
+    NO_PROXY="$NO_PROXY_VALUE"
+    no_proxy="$NO_PROXY_VALUE"
+  )
   (
     trap - EXIT INT TERM
     trap '' HUP
-    /usr/bin/nohup /usr/bin/env \
-      "${CLEAR_PROXY_ENV_ARGS[@]}" \
-      HTTP_PROXY="$RELAY_URL" \
-      HTTPS_PROXY="$RELAY_URL" \
-      http_proxy="$RELAY_URL" \
-      https_proxy="$RELAY_URL" \
-      CODEX_CA_CERTIFICATE="$RELAY_CA" \
-      SSL_CERT_FILE="$RELAY_CA" \
-      NODE_EXTRA_CA_CERTS="$RELAY_CA" \
-      CODEX_APP_SERVER_FORCE_CLI=1 \
-      CODEX_PROXY_APP_BUILD="$installed_build" \
-      NO_PROXY="$NO_PROXY_VALUE" \
-      no_proxy="$NO_PROXY_VALUE" \
-      "${app_launch_args[@]}"
-    if [[ "${TEST_MODE:-1}" == 0 && "$installed_build" != "$LEGACY_PAGES_BUILD" ]]; then
-      offer_update_recovery "$installed_build"
+    if [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
+      # Build 12776 requires the companion's inherited private pipe.
+      /usr/bin/nohup /usr/bin/env "${CLEAR_PROXY_ENV_ARGS[@]}" "${app_env[@]}" \
+        "${CODEX_PROXY_MITMDUMP_PATH:h}/python3" "${SCRIPT_DIR}/pages-realtime-proxy.py" --mode launch \
+        --app "$CHATGPT_EXECUTABLE" --proxy "$BROWSER_PROXY_URL" \
+        --state "${CODEX_PROXY_RUNTIME_HOME}/pages-status.json" -- "--proxy-server=$BROWSER_PROXY_URL"
+    elif codex_proxy_open_app "$CHATGPT_EXECUTABLE" wait "--proxy-server=$BROWSER_PROXY_URL" "${app_env[@]}"; then
+      if [[ "${TEST_MODE:-1}" == 0 ]]; then
+        offer_update_recovery "$installed_build"
+      fi
+    else
+      log_error "Launch Services could not open ChatGPT or wait for it to exit."
+      return 1
     fi
   ) >> "$LAUNCHER_LOG" 2>&1 </dev/null &
 }

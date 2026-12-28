@@ -156,14 +156,7 @@ APP_BUILD="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$APP_PATH/Conten
 # No proxy fallback: if the required existing local services are unavailable,
 # refuse to launch rather than silently starting an unproxied application.
 log_info "Launching Antigravity ${APP_PATH} with Chromium upstream ${UPSTREAM_URL} and background relay ${RELAY_URL}."
-/usr/bin/nohup /usr/bin/env \
-  -u ALL_PROXY -u all_proxy \
-  -u FTP_PROXY -u ftp_proxy \
-  -u SOCKS_PROXY -u socks_proxy \
-  -u WS_PROXY -u ws_proxy -u WSS_PROXY -u wss_proxy \
-  -u NODE_OPTIONS -u NODE_USE_ENV_PROXY -u CODEX_NODE_HTTPS_PROXY \
-  -u GIT_PROXY_COMMAND -u GIT_HTTP_PROXY -u GIT_HTTPS_PROXY \
-  -u npm_config_proxy -u npm_config_https_proxy \
+codex_proxy_open_app "$APP_EXECUTABLE" launch "--proxy-server=$UPSTREAM_URL" \
   CODEX_PROXY_APP_BUILD="$APP_BUILD" \
   HTTP_PROXY="$RELAY_URL" \
   HTTPS_PROXY="$RELAY_URL" \
@@ -175,7 +168,10 @@ log_info "Launching Antigravity ${APP_PATH} with Chromium upstream ${UPSTREAM_UR
   CODEX_CA_CERTIFICATE="$RELAY_CA" \
   NO_PROXY="$NO_PROXY_VALUE" \
   no_proxy="$NO_PROXY_VALUE" \
-  "$APP_EXECUTABLE" "--proxy-server=$UPSTREAM_URL" >> "${CODEX_PROXY_RUNTIME_HOME}/antigravity-launcher.log" 2>&1 </dev/null &
+  >> "${CODEX_PROXY_RUNTIME_HOME}/antigravity-launcher.log" 2>&1 || {
+    log_error "Launch Services could not open Antigravity. Check ${CODEX_PROXY_RUNTIME_HOME}/antigravity-launcher.log."
+    exit 1
+  }
 
 for attempt in {1..15}; do
   if MAIN_PID="$(main_pid)" && /usr/bin/pgrep -P "$MAIN_PID" -f '^/Applications/Antigravity[.]app/Contents/Resources/bin/language_server([[:space:]]|$)' >/dev/null; then

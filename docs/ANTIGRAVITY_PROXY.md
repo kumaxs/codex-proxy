@@ -2,6 +2,8 @@
 
 Launch Antigravity from the **Codex Proxy** menu or **bin/launch-antigravity-proxied.sh**. Opening the original Antigravity icon does not inherit this process-scoped setup.
 
+The launcher opens the installed app through macOS Launch Services. This lets macOS attribute file access to Antigravity, including requests from its child processes. After upgrading, quit Antigravity normally and relaunch it from the menu when your work is saved.
+
 ## Routing
 
 - Chromium/Electron browser traffic uses the configured upstream proxy directly with **--proxy-server**.

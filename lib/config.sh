@@ -494,3 +494,27 @@ codex_proxy_effective_ca() {
     print -r -- "$CODEX_PROXY_CA_CERT"
   fi
 }
+
+# Launch a new app through Launch Services so macOS attributes file access
+# to that app. Pass only this launch's settings, never the caller's full env.
+codex_proxy_open_app() {
+  local executable="$1" lifetime="$2" browser_arg="$3" entry
+  shift 3
+  local bundle="${executable:h:h:h}"
+  local -a options=()
+  [[ "$executable" == /*.app/Contents/MacOS/* && -x "$executable" &&
+     "$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$bundle/Contents/Info.plist")" == "${executable:t}" ]] || {
+    print -u2 "Cannot verify the application bundle for $executable"
+    return 1
+  }
+  case "$lifetime" in
+    wait) options+=(-W) ;;
+    launch) ;;
+    *) return 1 ;;
+  esac
+  for entry in "$@"; do
+    options+=(--env "$entry")
+  done
+  /usr/bin/env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    TMPDIR="${TMPDIR:-/tmp}" /usr/bin/open "${options[@]}" -a "$bundle" --args "$browser_arg"
+}

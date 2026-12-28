@@ -2,6 +2,14 @@
 
 English summary: Troubleshoot the upstream, loopback relay, process-scoped environment, CA file, and WebSocket probes separately. Use only the repository scripts listed below.
 
+## 菜单栏检查
+
+- 找不到图标时从 `~/Applications` 打开 Codex Proxy。图标是分支箭头，异常时变为三角形。若登录后没有出现，检查面板齿轮里的「登录时启动」和系统登录项权限。
+- 点击刷新会通过指定上游请求 `https://www.googleapis.com/generate_204`。计时包含 TLS 握手。某个测试地址失败时仍可查看应用真实连接并正常使用启动按钮。
+- 入口状态异常时先检查对应的监听端口和作业。显示「暂无连接」时可在应用内发起正常操作再看。快照不覆盖其他网络路径、UDP 或已结束的请求。
+- Gemini 使用 Google 的 [macOS 桌面版](https://gemini.google/desktop/)。完成个人登录后从面板观察 Gemini 行。浏览器能打开授权页只说明浏览器路径可用。`EnableProxyResolver` 是特定版本的本机选项，更新后应重新核实应用实际端口。
+- 无法读取状态时可执行 `/usr/bin/python3 -I -B "$HOME/Applications/Codex Proxy.app/Contents/Resources/status.py"` 检查配置和输出。输出可能包含本机进程名与设备信息，留在本机。
+
 先定义默认 runtime：
 
 ```bash

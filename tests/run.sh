@@ -422,6 +422,21 @@ EOF_TOKENS
   fi
 
   print_pass "scripts/build-app, plist/codesign/osadecompile + icon checks"
+
+  local native_root="$build_root/native" native="$build_root/native/Codex Proxy.app/Contents"
+  if ! /bin/zsh "$PROJECT_ROOT/scripts/build-app.sh" --output-dir "$native_root" >"$build_stdout" 2>"$build_stderr" ||
+    [[ ! -x "$native/MacOS/CodexProxy" || ! -f "$native/Resources/status.py" || ! -f "$native/Resources/link.py" ]] ||
+    [[ "$(/usr/bin/plutil -extract LSUIElement raw "$native/Info.plist")" != true ]] ||
+    ! /usr/bin/codesign --verify --strict --deep "$native_root/Codex Proxy.app"; then
+    print_fail "native menu build" "$(/usr/bin/tail -n 30 "$build_stderr")"
+    return 1
+  fi
+  if /bin/zsh "$PROJECT_ROOT/scripts/build-app.sh" --output-dir "$native_root" >/dev/null 2>&1 ||
+    [[ ! -x "$native/MacOS/CodexProxy" ]]; then
+    print_fail "builder must preserve an existing menu app"
+    return 1
+  fi
+  print_pass "native menu build, resources, signature and overwrite guard"
   return 0
 }
 

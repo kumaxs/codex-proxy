@@ -2,6 +2,28 @@
 
 English summary: Installation creates a user-scoped runtime, a local relay LaunchAgent plist, and a launcher app. Default uninstall removes executable runtime pieces but retains config, mitmproxy state, and logs; `--purge-runtime --yes` is the explicit destructive option.
 
+## 菜单栏与双机配置
+
+`~/Applications/Codex Proxy.app` 包含 Swift 可执行文件、连接采样器、跨机转发程序、启动器和支持库。现有 launchd 作业继续使用受管运行目录，命令行入口也保留。面板从本机配置读取路径，无需访问源代码仓库。
+
+单机使用 `config/codex-proxy.conf`。已经部署跨机转发的用户可在同一目录放置仅当前用户可读写的 `route.json`。两台机器分别设置，不把该文件放进 Git。升级工具匹配现有作业，不会创建新的跨机监听。
+
+| 字段 | 含义 |
+| --- | --- |
+| `role` | `gateway` 在网关转给本机代理，`client` 在客户端转给网关 |
+| `name`、`peer` | 本机与对端在面板中的名称 |
+| `client`、`server` | 两端的 Tailscale IPv4 地址 |
+| `linkPort`、`upnetPort` | 跨机端口和网关代理端口，整数。客户端的本机上游指向前者，网关的本机上游指向后者 |
+| `label`、`folder` | 已有用户代理作业名和 Application Support 下的转发子目录名 |
+| `jobRole` | 兼容已有启动参数和日志前缀。省略时与 `role` 相同 |
+| `legacyLabel`、`legacyPort` | 可选的旧中继作业名与端口，仅在匹配进程确实监听时统计 |
+
+双机作业使用系统 Python 3，以 `-I -B` 执行转发目录中的 `link.py` 并传入角色参数。原有日志每分钟更新，显示自上次转发进程启动以来的上传和下载总量。菜单更新后，已运行的服务在下一次自然启动时读取新版程序。手动清空运行目录前先处置依赖此配置的双机作业。
+
+### 更新和回退
+
+`scripts/upgrade-menu.py` 用于本地可信构建。它核对应用标识、签名、原有文件所有权、角色和作业路径。更新前会备份旧应用和变化的脚本，失败时自动恢复已替换文件。备份位于 `~/Library/Application Support/Codex Proxy Backups/` 的时间戳子目录。可手动退出菜单后把 `menu.previous` 恢复到原应用位置，`shortcut.previous` 对应旧的 Antigravity 快捷入口。按需将同一备份中的启动脚本放回运行目录的 `bin`、库文件放回 `lib`、`link.py` 放回转发目录。跨版本回退应从最近一份备份开始，保留现有私有配置。
+
 ## 默认路径
 
 动态 launcher 要求安装使用 HOME 派生的固定 runtime 根目录：
@@ -68,7 +90,7 @@ plist label 是 `io.github.kumaxs.codex-proxy-relay`，默认包含 `RunAtLoad=t
 
 ## 进程环境
 
-只有 `bin/launch-codex-proxied.sh --launch-and-verify`（或应用图标触发的同一路径）为 ChatGPT/Codex 设置 loopback HTTP(S) proxy、runtime CA 和 `NO_PROXY=localhost,127.0.0.1,::1`。它会移除 `ALL_PROXY`、SOCKS/WS/FTP 及常见 Git/npm 代理覆盖变量，验证 ChatGPT 主进程与 Codex app-server 的环境并采样已建立的 TCP socket，在验证失败时拒绝主动另行普通启动。该检查不覆盖 UDP/QUIC 或所有 GUI/Chromium helper；图片和 Remote 必须业务实测。
+只有 `bin/launch-codex-proxied.sh --launch-and-verify`（或菜单中 ChatGPT 启动按钮触发的同一路径）为 ChatGPT/Codex 设置 loopback HTTP(S) proxy、runtime CA 和 `NO_PROXY=localhost,127.0.0.1,::1`。它会移除 `ALL_PROXY`、SOCKS/WS/FTP 及常见 Git/npm 代理覆盖变量，验证 ChatGPT 主进程与 Codex app-server 的环境并采样已建立的 TCP socket，在验证失败时拒绝主动另行普通启动。该检查不覆盖 UDP/QUIC 或所有 GUI/Chromium helper；图片和 Remote 必须业务实测。
 
 这组环境变量不会持久化为系统代理；退出或不使用 launcher 时，官方 ChatGPT.app 仍按自己的普通启动环境运行。项目不会改写官方应用包。
 

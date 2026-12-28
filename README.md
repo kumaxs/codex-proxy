@@ -1,18 +1,40 @@
-# Codex Proxy：macOS 本地中继（非官方）
+# Codex Proxy for macOS
 
 ![Codex Proxy 图标](assets/Codex-Proxy-icon-1024.png)
 
-English summary: Codex Proxy is an unofficial macOS utility. Chromium/WebView traffic from the explicitly launched ChatGPT app uses the configured HTTP(S) upstream directly via `--proxy-server`. Bundled Codex CLI/app-server traffic uses the loopback relay (default `127.0.0.1:29759`) and then the same upstream. Current Space/Pages compatibility also forces the app-supported CLI transport for the durable host, avoiding an otherwise direct cloud WebSocket.
+**1.0.0 · 菜单栏版**　打开 `~/Applications/Codex Proxy.app`，点击菜单栏的分支箭头。面板显示当前路径、入口、转发连接和应用状态。点应用旁的启动按钮可通过代理启动，箭头可切回已打开的窗口。设置中可管理登录自启、查看日志和核验 ChatGPT。
+
+| 面板信息 | 如何判断 |
+| --- | --- |
+| 已连接 | 采样时该进程有到本地入口的已建立 TCP 连接。端口和条数来自实际连接。 |
+| 运行中 · 暂无连接 | 进程存在，采样时没有匹配的连接。短请求可能出现在两次采样之间。 |
+| 已连接 · 无启动参数 | ChatGPT 已连到代理，主进程缺少指定上游的参数。需要固定线路时，正常退出后从菜单启动。 |
+| 监听正常 / 链路可达 | 前者检查本机监听，后者另有经上游访问 Google HTTPS 测试地址的近期 204 响应。 |
+| 跨机连接 | 网关按对端统计，客户端按本机应用统计。累计流量取自跨机服务的分钟日志。 |
+
+面板打开时每 4 秒刷新本机连接，收起后每分钟检查一次。打开时最多每 3 分钟自动探测一次外部 HTTPS，手动刷新会立即重测。退出面板后，已加载的中继继续工作。登录自启仅启动面板。
+
+### 已有安装升级
+
+在可信的本地检出中执行 `make menu`。首次构建需要 Xcode Command Line Tools。退出旧面板后运行以下命令，前一条仅检查，后一条把旧文件备份到用户的 Application Support 并替换已安装的组件。
+
+```bash
+/usr/bin/python3 -I -B scripts/upgrade-menu.py "dist/Codex Proxy.app"
+/usr/bin/python3 -I -B scripts/upgrade-menu.py "dist/Codex Proxy.app" --apply
+open "$HOME/Applications/Codex Proxy.app"
+```
+
+可在升级时加 `--archive-wrapper` 归档旧 Antigravity 快捷入口。升级不重启已加载的代理服务。若已使用双机链路，见 [运行目录与角色配置](docs/RUNTIME.md)。初次安装见下方「安装」。
 
 ## 更新后账户与用量无法加载
 
 ChatGPT 安装更新后可能由 macOS 直接打开，新进程会丢失启动器设置的代理。若系统默认网络无法访问服务，建议在 ChatGPT 的「设置 → 常规」关闭「在空闲时更新应用」，改为方便重启时手动安装。更新检查仍然可用。
 
-通过 Codex Proxy 启动的现代版本退出后，启动器会在一分钟内检查更新。发现新版 ChatGPT 未带代理参数启动时，选择「通过代理重启」即可恢复。选择「稍后」会保留当前窗口，也可以在方便时直接打开 Codex Proxy。详见[故障排查](docs/TROUBLESHOOTING.md)。
+通过 Codex Proxy 启动的现代版本退出后，启动器会在一分钟内检查更新。发现新版 ChatGPT 未带代理参数启动时，选择「通过代理重启」即可恢复。选择「稍后」会保留当前窗口，也可以在方便时退出 ChatGPT，再从 Codex Proxy 面板启动。详见[故障排查](docs/TROUBLESHOOTING.md)。
 
 ## Antigravity 接入
 
-Antigravity 可复用本项目现有的上游代理和本机 relay。部署及验收步骤见 [docs/ANTIGRAVITY_PROXY.md](docs/ANTIGRAVITY_PROXY.md)。请使用专用的 **Antigravity Proxy.app** 或 `bin/launch-antigravity-proxied.sh` 启动；直接打开原始 Antigravity.app 不会自动继承本项目的进程级代理环境。
+Antigravity 可复用本项目现有的上游代理和本机 relay。部署及验收步骤见 [docs/ANTIGRAVITY_PROXY.md](docs/ANTIGRAVITY_PROXY.md)。请从菜单栏面板或 `bin/launch-antigravity-proxied.sh` 启动；直接打开原始 Antigravity.app 不会自动继承本项目的进程级代理环境。
 
 > 本项目是社区维护的非官方 macOS 工具，不是 OpenAI、ChatGPT 或 Codex 的官方组件。相关名称和商标归各自权利人所有。
 
@@ -35,7 +57,7 @@ relay 的 LaunchAgent 可以使用 `KeepAlive=true` 维持 relay 服务；这只
 ```mermaid
 flowchart LR
   subgraph P[用户显式启动的进程范围]
-    L[Codex Proxy.app 或 launch-codex-proxied.sh] --> C[ChatGPT.app + Codex helper]
+    L[Codex Proxy 菜单或启动脚本] --> C[ChatGPT.app + Codex helper]
     C -->|Chromium / WebView<br/>--proxy-server| U
     C -->|Node realtime + Codex app-server<br/>HTTP_PROXY / HTTPS_PROXY + origin CA| R[loopback relay<br/>127.0.0.1:29759]
   end
@@ -56,7 +78,7 @@ relay 监听地址只能是 loopback（`127.0.0.1`、`localhost` 或 `::1`）。
 
 ## 支持范围
 
-- 目标平台：macOS。
+- 菜单栏版需要 macOS 15 或更高版本、Xcode Command Line Tools 和系统 Python 3。实际最低版本还取决于编译时使用的 macOS SDK 和目标版本。
 - 当前验证边界：macOS 26、arm64。
 - Intel Mac 和其他 macOS 版本没有当前项目验证保证；升级系统或更换架构后请自行做完整业务验证。
 - 仓库当前提供源码和本地构建流程；`build-app.sh` 生成的是 ad-hoc 签名应用，不是 Developer ID 签名或 Apple 公证的发行包。
@@ -95,7 +117,7 @@ cd /path/to/codex-proxy
 --dry-run                只校验并打印计划，不写入安装目标
 ```
 
-当前动态 launcher 要求安装使用当前用户 HOME 派生的固定 runtime：`~/Library/Application Support/Codex Proxy`；传入其他 `--home` 会被拒绝。安装成功后，应用默认在 `~/Applications/Codex Proxy.app`。图标用于启动本项目的本地 launcher；它不是官方 ChatGPT 应用图标，也不代表官方背书。
+当前动态 launcher 要求安装使用当前用户 HOME 派生的固定 runtime：`~/Library/Application Support/Codex Proxy`；传入其他 `--home` 会被拒绝。安装成功后，应用默认在 `~/Applications/Codex Proxy.app`。打开应用后，通过菜单栏选择需要启动的服务。
 
 ## 常用命令
 

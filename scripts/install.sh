@@ -10,7 +10,7 @@ readonly BUILD_SCRIPT="${SCRIPT_DIR}/build-app.sh"
 readonly SOURCE_BIN="${PROJECT_ROOT}/bin"
 readonly SOURCE_LIB="${PROJECT_ROOT}/lib"
 readonly SOURCE_CONFIG="${PROJECT_ROOT}/config"
-readonly SOURCE_JS="${PROJECT_ROOT}/app/Codex-Proxy.js"
+readonly SOURCE_MENU="${PROJECT_ROOT}/app/Menu.swift"
 readonly SOURCE_RUNTIME_README="${PROJECT_ROOT}/docs/RUNTIME.md"
 readonly SOURCE_PLIST_TEMPLATE="${PROJECT_ROOT}/templates/io.github.kumaxs.codex-proxy-relay.plist.in"
 readonly MANIFEST_NAME=".codex-proxy-manifest"
@@ -1334,7 +1334,7 @@ if [[ "$RUNTIME_HOME" != "$DEFAULT_RUNTIME_HOME" ]]; then
 fi
 
 if ! require_readable_file "$BUILD_SCRIPT" \
-  || ! require_readable_file "$SOURCE_JS" \
+  || ! require_readable_file "$SOURCE_MENU" \
   || ! require_readable_file "$SOURCE_RUNTIME_README" \
   || ! require_readable_file "$SOURCE_PLIST_TEMPLATE" \
   || ! require_directory "$SOURCE_BIN" \
@@ -1613,7 +1613,7 @@ if ! /bin/chmod 600 "$STAGE_PLIST"; then
   exit 1
 fi
 
-if ! /bin/zsh "$BUILD_SCRIPT" --script "$SOURCE_JS" --output-dir "$TMP_ROOT" --name "Codex Proxy" --bundle-id "$EXPECTED_BUNDLE_ID" > "$BUILD_STDOUT" 2> "$BUILD_STDERR"; then
+if ! /bin/zsh "$BUILD_SCRIPT" --output-dir "$TMP_ROOT" --name "Codex Proxy" --bundle-id "$EXPECTED_BUNDLE_ID" > "$BUILD_STDOUT" 2> "$BUILD_STDERR"; then
   if [[ -s "$BUILD_STDERR" ]]; then
     /bin/cat "$BUILD_STDERR" >&2
   fi

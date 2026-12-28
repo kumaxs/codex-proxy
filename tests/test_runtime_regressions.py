@@ -171,6 +171,7 @@ class LocalHealthTests(unittest.TestCase):
 class AntigravityProxyRegressionTests(unittest.TestCase):
     def test_launcher_routes_browser_and_node_background_traffic(self):
         self.assertIn('"--proxy-server=$UPSTREAM_URL"', ANTIGRAVITY_LAUNCHER)
+        self.assertIn('CODEX_PROXY_APP_BUILD="$APP_BUILD"', ANTIGRAVITY_LAUNCHER)
         self.assertIn('HTTP_PROXY="$RELAY_URL"', ANTIGRAVITY_LAUNCHER)
         self.assertIn('HTTPS_PROXY="$RELAY_URL"', ANTIGRAVITY_LAUNCHER)
         self.assertIn("NODE_USE_ENV_PROXY=1", ANTIGRAVITY_LAUNCHER)
@@ -179,9 +180,41 @@ class AntigravityProxyRegressionTests(unittest.TestCase):
 
     def test_launcher_fails_closed_if_proxy_or_app_is_unavailable(self):
         self.assertIn("check_listeners || exit 1", ANTIGRAVITY_LAUNCHER)
-        self.assertIn("if is_running; then", ANTIGRAVITY_LAUNCHER)
+        self.assertIn('if MAIN_PID="$(main_pid)"; then', ANTIGRAVITY_LAUNCHER)
         self.assertIn('[[ -x "$APP_EXECUTABLE" ]]', ANTIGRAVITY_LAUNCHER)
         self.assertIn("--status", ANTIGRAVITY_LAUNCHER)
+
+    def test_language_server_must_keep_the_managed_proxy(self):
+        start = ANTIGRAVITY_LAUNCHER.index("proxy_env_matches() {")
+        end = ANTIGRAVITY_LAUNCHER.index("check_listeners() {")
+        verify = ANTIGRAVITY_LAUNCHER[start:end].replace("/bin/ps ", "mock_ps ").replace(
+            "/usr/bin/pgrep ", "mock_pgrep ")
+        script = """
+            set -u
+            RELAY_URL=http://127.0.0.1:33452
+            UPSTREAM_URL=http://127.0.0.1:33451
+            NO_PROXY_VALUE=localhost,127.0.0.1,::1
+            log_error() { print -u2 -- "$*"; }
+            log_info() { print -- "$*"; }
+            mock_pgrep() { [[ "$1 $2" == "-P 101" ]] && print 102; }
+            mock_ps() {
+                if [[ "$1" == -p ]]; then print -- "app --proxy-server=$UPSTREAM_URL"
+                elif [[ "$3" == 101 ]]; then print -- "$MAIN_ENV"
+                else print -- "$SERVER_ENV"; fi
+            }
+        """ + verify + '\nverify_running 101'
+        managed = ("HTTP_PROXY=http://127.0.0.1:33452 HTTPS_PROXY=http://127.0.0.1:33452 "
+                   "http_proxy=http://127.0.0.1:33452 https_proxy=http://127.0.0.1:33452 "
+                   "NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1")
+        for server in (managed, managed.replace("33452", "33451"),
+                       managed + " ALL_PROXY=socks5://127.0.0.1:33453", managed + ",.example.org", ""):
+            with self.subTest(server=server):
+                result = subprocess.run(
+                    ["/bin/zsh", "-c", script], capture_output=True, text=True,
+                    env={**os.environ, "MAIN_ENV": managed, "SERVER_ENV": server})
+                self.assertEqual(result.returncode, 0 if server == managed else 1, result.stderr)
+                if server != managed:
+                    self.assertIn("language_server PID 102", result.stderr)
 
     def test_antigravity_launcher_has_valid_zsh_syntax(self):
         subprocess.run(

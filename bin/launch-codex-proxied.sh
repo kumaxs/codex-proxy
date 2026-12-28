@@ -236,7 +236,8 @@ process_identity_for_pid() {
 
   uid="$(/bin/ps -p "$pid" -o uid= 2>/dev/null | /usr/bin/tr -d '[:space:]')" || return 1
   start_time="$(/bin/ps -p "$pid" -o lstart= 2>/dev/null)" || return 1
-  executable_path="$(/usr/sbin/lsof -a -p "$pid" -d txt -Fn 2>/dev/null | /usr/bin/awk '/^n/ { sub(/^n/, ""); print; exit }')" || return 1
+  # Drain all records. Early exit can turn a valid large listing into SIGPIPE under pipefail.
+  executable_path="$(/usr/sbin/lsof -a -p "$pid" -d txt -Fn 2>/dev/null | /usr/bin/awk '/^n/ && !seen++ { sub(/^n/, ""); print }')" || return 1
   executable_path="${executable_path:A}"
   [[ "$uid" == "$(/usr/bin/id -u)" ]] || return 1
   [[ "$executable_path" == "${CHATGPT_BUNDLE_PREFIX}"* ]] || return 1

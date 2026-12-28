@@ -6,7 +6,7 @@ umask 077
 
 readonly SCRIPT_DIR="${0:A:h}"
 readonly PROJECT_ROOT="${SCRIPT_DIR:h}"
-readonly DEFAULT_JS_SCRIPT="${PROJECT_ROOT}/app/Codex-Proxy.js"
+readonly MENU_SOURCE="${PROJECT_ROOT}/app/Menu.swift"
 readonly DEFAULT_ICON_PATH="${PROJECT_ROOT}/assets/CodexProxy.icns"
 readonly DEFAULT_BUNDLE_ID="io.github.kumaxs.codex-proxy"
 readonly CURRENT_UID="$(/usr/bin/id -u)"
@@ -18,6 +18,7 @@ BUNDLE_ID="$DEFAULT_BUNDLE_ID"
 DRY_RUN=0
 
 BUILD_SUCCESS=0
+BUILD_STARTED=0
 APP_BUNDLE=""
 DECOMPILED_FILE=""
 SOURCE_FUNCS_FILE=""
@@ -25,8 +26,8 @@ DECOMPILED_FUNCS_FILE=""
 
 usage() {
   cat <<'EOF_USAGE'
-Usage: build-app.sh --script PATH --output-dir PATH [--name NAME] [--bundle-id ID] [--dry-run]
-  --script       Path to JXA script.
+Usage: build-app.sh [--script PATH] --output-dir PATH [--name NAME] [--bundle-id ID] [--dry-run]
+  --script       Explicit legacy JXA build. By default build the native menu app.
   --output-dir   Directory to output .app.
   --name         App display name.
   --bundle-id    Bundle id.
@@ -254,7 +255,7 @@ check_decompile_consistency() {
 
 cleanup_build_artifacts() {
   local rc="$1"
-  if (( BUILD_SUCCESS == 1 )); then
+  if (( BUILD_SUCCESS == 1 || BUILD_STARTED == 0 )); then
     return 0
   fi
   if [[ -n "${APP_BUNDLE}" && -e "${APP_BUNDLE}" ]]; then
@@ -311,7 +312,7 @@ while (( $# > 0 )); do
   esac
 done
 
-SCRIPT_PATH="${SCRIPT_PATH:-$DEFAULT_JS_SCRIPT}"
+
 if [[ -z "$OUTPUT_DIR" ]]; then
   print -u2 "[ERROR] --output-dir is required."
   usage
@@ -322,7 +323,7 @@ if ! validate_app_name "$APP_NAME"; then
   exit 1
 fi
 
-ensure_file_exists "$SCRIPT_PATH"
+ensure_file_exists "${SCRIPT_PATH:-$MENU_SOURCE}"
 ensure_file_exists "$DEFAULT_ICON_PATH"
 
 BUNDLE_ID="$(normalize_bundle_id "$BUNDLE_ID")"
@@ -337,6 +338,11 @@ if ! check_path_chain "$RAW_OUTPUT_DIR"; then
 fi
 OUTPUT_DIR="$RAW_OUTPUT_DIR"
 if (( DRY_RUN == 1 )); then
+  if [[ -z "$SCRIPT_PATH" ]]; then
+    print "DRY-RUN: build native menu, bundle support scripts, ad-hoc sign and verify ${OUTPUT_DIR}/${APP_NAME}.app"
+    print "Bundle-id: $BUNDLE_ID"
+    exit 0
+  fi
   print "DRY-RUN: osacompile -l JavaScript -o ${OUTPUT_DIR}/${APP_NAME}.app ${SCRIPT_PATH}"
   print "DRY-RUN: set CFBundleIdentifier=${BUNDLE_ID}"
   print "DRY-RUN: set CFBundleDisplayName=${APP_NAME}"
@@ -360,7 +366,7 @@ DECOMPILED_FILE="${OUTPUT_DIR}/.codex-proxy-build.decompile"
 SOURCE_FUNCS_FILE="${OUTPUT_DIR}/.codex-proxy-build.source.functions"
 DECOMPILED_FUNCS_FILE="${OUTPUT_DIR}/.codex-proxy-build.decompile.functions"
 
-if [[ -e "$APP_BUNDLE" ]]; then
+if [[ -e "$APP_BUNDLE" || -L "$APP_BUNDLE" ]]; then
   print -u2 "[ERROR] refusing to overwrite existing app bundle: $APP_BUNDLE"
   exit 1
 fi
@@ -373,6 +379,39 @@ if [[ -L "$OUTPUT_DIR" ]] || ! check_path_chain "$OUTPUT_DIR"; then
   exit 1
 fi
 
+if [[ -z "$SCRIPT_PATH" ]]; then
+  /bin/mkdir "$APP_BUNDLE" || exit 1
+  BUILD_STARTED=1
+  (
+    set -e
+    /bin/mkdir -p "$APP_BUNDLE/Contents/MacOS" "$RESOURCES_DIR"/{bin,lib}
+    /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library -O "$MENU_SOURCE" -o "$APP_BUNDLE/Contents/MacOS/CodexProxy"
+    /usr/bin/plutil -create xml1 "$INFO_PLIST"
+    for field value in CFBundleIdentifier "$BUNDLE_ID" CFBundleExecutable CodexProxy CFBundleName "$APP_NAME" \
+      CFBundleDisplayName "$APP_NAME" CFBundlePackageType APPL CFBundleIconFile CodexProxy.icns \
+      CFBundleShortVersionString 1.0.0 CFBundleVersion 100 LSMinimumSystemVersion 15.0; do
+      /usr/bin/plutil -insert "$field" -string "$value" "$INFO_PLIST"
+    done
+    for key in LSUIElement NSHighResolutionCapable LSMultipleInstancesProhibited; do
+      /usr/bin/plutil -insert "$key" -bool YES "$INFO_PLIST"
+    done
+    /usr/bin/install -m 600 "$DEFAULT_ICON_PATH" "$RESOURCES_DIR/CodexProxy.icns"
+    /usr/bin/install -m 600 "$PROJECT_ROOT"/app/{status,link}.py "$RESOURCES_DIR/"
+    /usr/bin/install -m 700 "$PROJECT_ROOT"/bin/{launch-codex-proxied.sh,launch-antigravity-proxied.sh,pages-realtime-proxy.py,relay.sh,start-relay.sh,proxy-health.sh,rotate-launcher-log.sh,openai-network-audit.sh} "$RESOURCES_DIR/bin/"
+    /usr/bin/install -m 600 "$PROJECT_ROOT"/lib/{config.sh,doctor-result.py} "$RESOURCES_DIR/lib/"
+    /usr/bin/plutil -lint "$INFO_PLIST"
+    /usr/bin/codesign -s - --force --options runtime "$APP_BUNDLE"
+    /usr/bin/codesign --verify --strict --deep "$APP_BUNDLE"
+  )
+  rc=$?
+  (( rc == 0 )) || exit "$rc"
+  BUILD_SUCCESS=1
+  print "Bundle-id: $BUNDLE_ID"
+  print "App: $APP_BUNDLE"
+  exit 0
+fi
+
+BUILD_STARTED=1
 if ! /usr/bin/osacompile -l JavaScript -o "$APP_BUNDLE" "$SCRIPT_PATH"; then
   print -u2 "[ERROR] osacompile failed."
   exit 1

@@ -1,17 +1,18 @@
 # Antigravity through Codex Proxy
 
-Antigravity is an Electron application with browser traffic and separate Node-based background services. Launch it using **Antigravity Proxy.app** or **bin/launch-antigravity-proxied.sh**; opening the original Antigravity icon does not inherit this process-scoped setup.
+Launch Antigravity from the **Codex Proxy** menu or **bin/launch-antigravity-proxied.sh**. Opening the original Antigravity icon does not inherit this process-scoped setup.
 
 ## Routing
 
-- Chromium/Electron browser traffic uses the configured upstream proxy directly with **--proxy-server** (currently **127.0.0.1:29758**).
-- Node-based background clients inherit **HTTP_PROXY**/**HTTPS_PROXY** pointing at the existing Codex Proxy relay (currently **127.0.0.1:29760**) and **NODE_USE_ENV_PROXY=1**. Antigravity bundles Node 24, which supports this setting.
+- Chromium/Electron browser traffic uses the configured upstream proxy directly with **--proxy-server**.
+- The **language_server** process handles OAuth token exchange. It and other background clients inherit **HTTP_PROXY**/**HTTPS_PROXY** pointing at the existing Codex Proxy relay. On a paired client with full TLS passthrough and a matching loopback link port, background clients also use the configured upstream directly. Node clients get **NODE_USE_ENV_PROXY=1**.
+- Antigravity 2.40.0 merges an interactive login shell's environment into **language_server**. The launcher exports **CODEX_PROXY_APP_BUILD** with Antigravity's bundle version. If your shell sets terminal proxy defaults, put those exports inside `if [[ -z "${CODEX_PROXY_APP_BUILD:-}" ]]; then … fi` to preserve the managed environment.
 - **NODE_EXTRA_CA_CERTS**, **SSL_CERT_FILE**, and **CODEX_CA_CERTIFICATE** use the existing Codex Proxy effective trust bundle. **NO_PROXY** is limited to loopback addresses.
-- The launcher clears unrelated global proxy variables, checks that both existing services are listening, and refuses to launch if Antigravity is already running. It does not modify the original app bundle, macOS system proxy, system trust store, or install a new daemon.
+- The launcher clears unrelated global proxy variables, checks the required listeners, and refuses to launch if Antigravity is already running. It does not modify the original app bundle, macOS system proxy, system trust store, or install a new daemon.
 
 ## Launch and status
 
-Launch from Finder/Dock using **~/Applications/Antigravity Proxy.app**, or run:
+Use the launch button next to Antigravity in the menu, or run the following command.
 
     /bin/zsh "$HOME/Library/Application Support/Codex Proxy/bin/launch-antigravity-proxied.sh"
 
@@ -21,23 +22,18 @@ Check prerequisites and app state:
 
 Quit Antigravity completely before relaunching. Do not use the original Dock/Finder icon for proxied sessions. Launcher logs are stored at **~/Library/Application Support/Codex Proxy/antigravity-launcher.log**.
 
+Launch and `--status` check the Chromium proxy argument and the relay environment of both the main process and its **language_server** child. If only the child fails, check the proxy exports in your login shell. After an in-app update, quit the automatically reopened app and launch it from the **Codex Proxy** menu.
+
+For sign-in failures, inspect the latest `[auth-login]` entries in **~/Library/Logs/Antigravity/language_server.log**. A TLS handshake timeout during token exchange indicates a transport failure. HTTP 403 with `access_denied` and `Account Restricted` indicates a refusal by Google. Check [Google Account service restrictions](https://myaccount.google.com/restrictions) for the account used to sign in. Keep full OAuth URLs private.
+
 ## Build and update
 
-The installer copies all files from the repository's `bin/` directory into the existing runtime. For an isolated launcher update without reinstalling or restarting the relay, copy the launcher into the runtime and rebuild the Finder app:
+The native menu runs its bundled launcher. Use the project build and upgrade instructions in the README to update the app and runtime together. The standalone shortcut from `scripts/build-antigravity-app.sh` is optional for older installations.
 
-    cp -p bin/launch-antigravity-proxied.sh "$HOME/Library/Application Support/Codex Proxy/bin/launch-antigravity-proxied.sh"
-    chmod 700 "$HOME/Library/Application Support/Codex Proxy/bin/launch-antigravity-proxied.sh"
-    /bin/zsh scripts/build-antigravity-app.sh --replace
+## Verification
 
-The builder creates the app in `~/Applications`, uses the locally installed Antigravity icon, verifies the JXA launcher reference and ad-hoc signature, and restores the previous app bundle if replacement fails.
-
-## Verified on 2026-10-23
-
-- Antigravity 2.25.0 launched successfully from the new Finder app. Its main process included `--proxy-server=http://127.0.0.1:29758` and the expected `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:29760` plus `NODE_USE_ENV_PROXY=1` environment.
-- A live socket snapshot showed Electron's NetworkService connected to port 29758 and the Language Server connected to port 29760. At that snapshot there were 1 app connection to the upstream, 7 to the relay, 0 direct external TCP connections on port 443, and 0 externally connected UDP sockets.
-- Antigravity's bundled Node 24.21.0 successfully fetched the Google Generative Language API root through the relay and received HTTP 404 with successful TLS. That verifies transport only; a bare API root is not a valid API operation.
-- The application launch and proxy path are verified. A signed-in real Agent prompt/response was not automated in this session and remains the final functional check.
+Check the foreground and background entries in the menu. A previously running session can still use the relay after a client profile is installed. Both paths can reach the same upstream. The next managed launch applies the new profile. Keep the current session open while it is processing an active task.
 
 ## Acceptance boundary
 
-The launcher checks the two listeners and verifies the main process carries the Chromium proxy argument and background Node proxy environment. These checks do not prove that every future Antigravity component honors proxy settings. After sign-in, run a real Agent request and inspect the process sockets/logs to confirm the request uses the relay rather than a direct external connection. A bare Google API root returning HTTP 404 is a transport check, not proof that an API operation succeeded.
+The browser opened for Google sign-in uses its own network settings. Launcher checks cover the local listeners and process configuration. To verify an actual request, observe the app's sockets during sign-in or an Agent request. An idle socket snapshot cannot establish the route of an earlier request.

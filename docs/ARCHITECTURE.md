@@ -2,6 +2,29 @@
 
 English summary: The relay is a process-scoped loopback mitmproxy hop. It listens on `127.0.0.1:29759` by default and forwards to the HTTP(S) upstream URL supplied at installation time. Only the relay LaunchAgent may use `KeepAlive`; ChatGPT/Codex is never installed as a KeepAlive service, and the launcher has no ordinary direct-launch fallback.
 
+## 菜单与转发
+
+```mermaid
+flowchart TD
+    A[菜单栏] --> B[启动应用]
+    A --> C[连接快照]
+    C --> D[进程与 TCP 端点]
+    C --> E[服务进程与分钟计数]
+    B --> F[本机中继]
+    B --> G[指定上游]
+    F --> G
+    G --> H[本机代理]
+    G --> I[点对点客户端]
+    I --> J[对端网关]
+    J --> K[网关上的代理]
+```
+
+`app/Menu.swift` 创建状态栏按钮和原生弹出面板。程序只在点击启动按钮时打开目标应用。ChatGPT 和 Antigravity 使用应用内的启动脚本。已配置双机路径时，Gemini 通过系统应用启动接口接收本次进程的代理变量。已运行应用只切换到前台。
+
+`app/status.py` 只把聚合结果交给界面。它关联本机进程、监听端口和 launchd 作业 PID，按连接的目标端口计数，排除代理自身通往下一跳的连接。ChatGPT 启动参数仅用于匹配上游。服务列表显示本机可见进程，网关无法从转发连接反推出另一台机器的应用名。HTTPS 测试使用独立请求，不读取账户、Cookie 或请求正文。
+
+`app/link.py` 提供可选的双机转发。客户端只监听本机 IPv4 回环地址，网关只监听配置的 Tailscale 地址并校验来源地址。两个地址必须是不同的共享地址。建连失败可在转发前重试一次，已经传输的数据不会重放。长连接的生命周期独立于菜单面板。
+
 ## 组件与职责
 
 | 组件 | 实际职责 | 明确不做的事 |

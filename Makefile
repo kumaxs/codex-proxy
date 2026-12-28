@@ -5,7 +5,7 @@ SHELL := /bin/zsh
 TEST_SCRIPT ?= ./tests/run.sh
 
 
-test:
+test: test-menu
 	@$(TEST_SCRIPT)
 
 build:
@@ -18,3 +18,9 @@ clean:
 PYTHON ?= python3
 test-pages:
 	@$(PYTHON) -m unittest discover -s tests -p test_pages_proxy.py -v
+
+.PHONY: menu test-menu
+menu:
+	@/bin/zsh scripts/build-app.sh --output-dir "$(CURDIR)/dist"
+test-menu:
+	@/usr/bin/python3 -I -B -m unittest discover -s tests -p test_menu.py

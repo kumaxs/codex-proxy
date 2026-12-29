@@ -29,7 +29,7 @@ flowchart TD
 
 | 组件 | 实际职责 | 明确不做的事 |
 | --- | --- | --- |
-| `Codex Proxy.app` / `bin/launch-codex-proxied.sh` | 用户显式启动 ChatGPT.app；为 Chromium/WebView 指定 configured upstream `--proxy-server`；为 bundled Codex CLI/app-server 注入 HTTP(S) proxy 与 CA；设置 `CODEX_APP_SERVER_FORCE_CLI=1` 让 durable host 使用官方 CLI/stdio 回退；校验进程环境与 socket。 | 不修改官方应用包；不安装 ChatGPT KeepAlive；不关闭 TLS 校验；失败时不主动另行启动普通直连。 |
+| `Codex Proxy.app` / `bin/launch-codex-proxied.sh` | 为 Chromium/WebView 设置上游，为 Codex 和 Node 设置进程代理和 CA。保留新版客户端原生的云端 WebSocket。 | 保留官方应用包、TLS 校验和系统代理配置。只在用户发起启动时生效。 |
 | `bin/relay.sh` | 从配置读取 loopback 地址、端口、CA 目录和 upstream，执行 `mitmdump --mode upstream:<URL>`。 | 不选择或生成用户的 upstream 凭据；不把流量改成系统代理。 |
 | mitmproxy / mitmdump | 在本地端口执行 HTTP(S)/WebSocket 中继和 TLS interception。 | 不代表目标服务或 upstream 的可用性。 |
 | relay LaunchAgent | 安装时生成 plist；可 `RunAtLoad`，并带 `KeepAlive=true`。 | 不托管 ChatGPT/Codex。安装默认 `--no-start`，不会替用户 bootstrap job。 |
@@ -74,7 +74,7 @@ Codex Proxy 与 Antigravity Proxy 共用 `UPSTREAM_PROXY_URL`。本机或经受�
 
 现代版本的启动脚本在后台用 `open -W` 等待本次应用退出。退出后，只有构建号已变化、同一路径只有一个主进程且命令行未指定代理时，才提示恢复。确认后复查代理准备状态、进程身份及代理参数，向该实例请求正常退出。退出成功后复用原配置和启动锁执行 `--launch-and-verify`。
 
-app-server 可以由主进程直接创建，也可以经过一层应用包内的 NodeService 或 Spot。检查父进程归属后仍逐个验证服务的环境和套接字。Chromium 网络服务须由主进程直接创建。
+app-server 可以由主进程直接创建，也可以经过一层应用包内的 NodeService 或 Spot。核验器逐个检查服务的环境和套接字。Chromium 网络服务须由主进程直接创建。启动时连续两次看到主程序和服务才进入核验。若取样期间某个服务已经退出，重新枚举并完整核验一次。存活进程的身份、代理或网络不合规仍会报错。
 
 ## 进程级环境边界
 
@@ -88,12 +88,17 @@ https_proxy=<loopback relay URL>
 CODEX_CA_CERTIFICATE=/etc/ssl/cert.pem  # default :443 TLS passthrough
 SSL_CERT_FILE=/etc/ssl/cert.pem
 NODE_EXTRA_CA_CERTS=/etc/ssl/cert.pem
-CODEX_APP_SERVER_FORCE_CLI=1
+NODE_USE_ENV_PROXY=1
 NO_PROXY=localhost,127.0.0.1,::1
 no_proxy=localhost,127.0.0.1,::1
 ```
 
-`ALL_PROXY` 及大小写变体、SOCKS/WS/FTP 与常见 Git/npm 代理覆盖变量会在启动器中移除，避免隐藏的额外代理路径。环境只随该次启动的进程继承，不会成为系统级代理设置。
+启动器清理继承的 `ALL_PROXY`、SOCKS/WS/FTP 及其他可能覆盖路由的变量。新版的 `local` 使用 stdio，`durable` 使用经 relay 的 WebSocket。仅旧版 build 12776 保留 `CODEX_APP_SERVER_FORCE_CLI=1` 和原有的 Pages 管道。
+
+菜单包内有两个随调用退出的脚本，均复用现有代理和官方程序。
+
+- 标准菜单配置下，`CODEX_NODE_REPL_PATH` 指向 `node-repl.sh`。桌面端为 MCP 重建环境时会把此路径写入本机 Codex 配置。脚本读取同一份经校验的代理配置，补齐 HTTP(S) 和回环例外后执行原版 `node_repl`。其他共用该配置的 Codex 客户端也可能调用此入口。回退到没有该脚本的版本时，先退出使用该配置的客户端，再让原版客户端重新生成该项并核对路径。
+- 本机 Upnet 使用 `127.0.0.1:29758` 时，`GIT_SSH` 仅将 GitHub SSH 交给同一 Upnet 进程拥有的 SOCKS 端口 `29757`。端口归属不符时该操作失败，其他 SSH 主机仍按原规则连接。系统 SSH 配置保持不变。
 
 ## LaunchAgent 与失败路径
 

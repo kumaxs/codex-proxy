@@ -1,5 +1,7 @@
 # Space compatibility investigation
 
+> Historical investigation. On build 49173 the menu uses the native durable WebSocket with `NODE_USE_ENV_PROXY=1`. Forcing the CLI for both hosts can cause a remote-control conflict. See [current architecture](ARCHITECTURE.md).
+
 **2026-10-03 correction:** the earlier HTTP/checkpoint recovery was not end-to-end Page acceptance. See [the Page realtime repair](PAGES_REALTIME_FIX_20261003.md) for the separately confirmed Node WebSocket proxy failure and working document test.
 
 Validated on the live macOS host with ChatGPT 26.928.21956. Re-investigated after the 26.928.31416 desktop update and revalidated on 26.930.21537.

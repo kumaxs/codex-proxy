@@ -397,6 +397,7 @@ if [[ -z "$SCRIPT_PATH" ]]; then
     done
     /usr/bin/install -m 600 "$DEFAULT_ICON_PATH" "$RESOURCES_DIR/CodexProxy.icns"
     /usr/bin/install -m 600 "$PROJECT_ROOT"/app/{status,link}.py "$RESOURCES_DIR/"
+    /usr/bin/install -m 700 "$PROJECT_ROOT"/app/{node-repl,git-ssh}.sh "$RESOURCES_DIR/"
     /usr/bin/install -m 700 "$PROJECT_ROOT"/bin/{launch-codex-proxied.sh,launch-antigravity-proxied.sh,pages-realtime-proxy.py,relay.sh,start-relay.sh,proxy-health.sh,rotate-launcher-log.sh,openai-network-audit.sh} "$RESOURCES_DIR/bin/"
     /usr/bin/install -m 600 "$PROJECT_ROOT"/lib/{config.sh,doctor-result.py} "$RESOURCES_DIR/lib/"
     /usr/bin/plutil -lint "$INFO_PLIST"

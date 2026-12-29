@@ -87,9 +87,67 @@ class LocalHealthTests(unittest.TestCase):
         self.assertNotIn('probe_websocket_upgrade "chatgpt.com root"',
                          (ROOT / "bin/proxy-health.sh").read_text())
 
+    def test_bootstrap_app_server_cannot_complete_postflight(self):
+        wait = LAUNCHER[LAUNCHER.index("wait_for_core_processes() {"):LAUNCHER.index("\nlist_processes() {")]
+        script = """
+        typeset -i step=0
+        core_process_shape_ready() { (( ++step != 2 )); }
+        """ + wait + """
+        wait_for_core_processes && (( step == 4 ))
+        """
+        subprocess.run(["/bin/zsh", "-fc", script], check=True, timeout=5)
+
+    def test_node_repl_keeps_args_and_scoped_relay_with_clean_mcp_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "Menu Resources"
+            (root / "lib").mkdir(parents=True)
+            target = root / "Resources/cua_node/bin/node_repl"
+            target.parent.mkdir(parents=True)
+            target.write_text('#!/bin/sh\nprintf "%s\\n" "$HTTPS_PROXY" "$http_proxy" "$NODE_USE_ENV_PROXY" "$@"\n')
+            target.chmod(0o700)
+            script = root / "node-repl.sh"
+            script.write_bytes((ROOT / "app/node-repl.sh").read_bytes())
+            (root / "lib/config.sh").write_text(
+                'codex_proxy_init_runtime_paths() { CODEX_PROXY_CONFIG_PATH="$HOME/config"; }\n'
+                'codex_proxy_load_config() { CODEX_PROXY_RELAY_URL=http://127.0.0.1:5050; '
+                'CODEX_PROXY_CHATGPT_APP_PATH="$HOME/MacOS/ChatGPT"; }\n')
+            lines = subprocess.check_output(["/bin/zsh", "-f", script, "a b", "--c"],
+                                            env={"HOME": str(root)}, text=True).splitlines()
+            self.assertEqual(lines, ["http://127.0.0.1:5050"] * 2 + ["1", "a b", "--c"])
+
+    def test_github_ssh_requires_same_upnet_and_leaves_other_hosts_alone(self):
+        helper = (ROOT / "app/git-ssh.sh").read_text()
+        helper = helper.replace("/usr/bin/ssh", "/usr/bin/printf '%s\\n'").replace("/usr/sbin/lsof", "fake_lsof")
+        for host, same, proxied in [("git@github.com", True, True),
+                                    ("git@github.com", False, False), ("git@localhost", True, False)]:
+            with self.subTest(host=host, same=same):
+                probe = "fake_lsof() { print 42; }" if same else 'fake_lsof() { print "$*"; }'
+                result = subprocess.run(["/bin/zsh", "-fc", probe + "\n" + helper, "ssh", "-G", host],
+                                        text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0 if same else 1)
+                self.assertEqual("ProxyCommand=" in result.stdout, proxied)
+                if same:
+                    self.assertEqual(result.stdout.splitlines()[-2:], ["-G", host])
+
+    def test_only_an_exited_server_can_trigger_one_new_snapshot(self):
+        start = LAUNCHER.index("verify_current() {")
+        verify = LAUNCHER[start:LAUNCHER.index("verify_snapshot() {", start)]
+        stubs = """
+        TEST_MODE=0
+        typeset -i attempts=0
+        log_info() { :; }
+        log_warn() { :; }
+        verify_snapshot() { (( ++attempts == 1 )) && return "$first"; return "$second"; }
+        """
+        for first, second, count, code in [(75, 0, 2, 0), (75, 75, 2, 75), (1, 0, 1, 1), (0, 1, 1, 0)]:
+            case = f"first={first}; second={second}; verify_current; rc=$?; (( attempts == {count} && rc == {code} ))"
+            subprocess.run(["/bin/zsh", "-fc", verify + stubs + case], check=True, timeout=5)
+        subprocess.run(["/bin/zsh", "-fc", verify + stubs +
+                        'app_server_exited 9999999 && ! app_server_exited "$$"'], check=True, timeout=5)
+
     def test_modern_launch_does_not_depend_on_legacy_page_companion(self):
         launch = LAUNCHER[LAUNCHER.index("launch_chatgpt() {"):LAUNCHER.index("\npreflight() {")]
-        for build in ("12776", "24141", "28661", "99999"):
+        for build in ("12776", "24141", "28661", "49173", "99999"):
             with self.subTest(build=build), tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
                 root = pathlib.Path(tmp)
                 bundle = root / "ChatGPT Test.app"
@@ -101,12 +159,12 @@ class LocalHealthTests(unittest.TestCase):
                 helper = root / "python3"
                 for executable, marker in ((opener, "NATIVE"), (helper, "LEGACY")):
                     executable.write_text('#!/bin/sh\nprintf "%s\\n" "' + marker +
-                                          '" "$@" "$HTTP_PROXY" "$HTTPS_PROXY" "${ALL_PROXY-unset}"\n')
+                                          '" "$@" "$HTTP_PROXY" "$HTTPS_PROXY" "${ALL_PROXY-unset}" "${CODEX_APP_SERVER_FORCE_CLI-unset}"\n')
                     executable.chmod(0o700)
                 config = (ROOT / "lib/config.sh").read_text()
                 native = config[config.index("codex_proxy_open_app() {"):].replace("/usr/bin/open", f'"{opener}"')
                 log = root / "launch.log"
-                env = {**os.environ, "ALL_PROXY": "unwanted", "TEST_BUILD": build, "CHATGPT_EXECUTABLE": str(app),
+                env = {**os.environ, "ALL_PROXY": "unwanted", "CODEX_APP_SERVER_FORCE_CLI": "1", "TEST_BUILD": build, "CHATGPT_EXECUTABLE": str(app),
                        "CODEX_PROXY_MITMDUMP_PATH": str(root / "mitmdump"),
                        "SCRIPT_DIR": str(root), "CODEX_PROXY_RUNTIME_HOME": str(root),
                        "BROWSER_PROXY_URL": "http://127.0.0.1:29858",
@@ -122,15 +180,18 @@ class LocalHealthTests(unittest.TestCase):
                 self.assertTrue(output.startswith("LEGACY\n" if build == "12776" else "NATIVE\n"), output)
                 self.assertIn("--proxy-server=http://127.0.0.1:29858", output)
                 self.assertIn("http://127.0.0.1:29760", output)
-                if build != "12776":
+                if build == "12776":
+                    self.assertEqual(output.splitlines()[-1], "1")
+                else:
                     args = output.splitlines()
                     self.assertIn("-W", args)
                     self.assertEqual(args[args.index("-a") + 1], str(bundle))
                     self.assertEqual(args[args.index("--args") + 1], "--proxy-server=http://127.0.0.1:29858")
-                    for value in ("HTTP_PROXY=http://127.0.0.1:29760", "CODEX_APP_SERVER_FORCE_CLI=1",
+                    for value in ("HTTP_PROXY=http://127.0.0.1:29760", "NODE_USE_ENV_PROXY=1",
                                   "CODEX_PROXY_APP_BUILD=" + build):
                         self.assertEqual(args[args.index(value) - 1], "--env")
-                    self.assertEqual(args[-1], "unset")
+                    self.assertNotIn("CODEX_APP_SERVER_FORCE_CLI=1", args)
+                    self.assertEqual(args[-2:], ["unset", "unset"])
 
 
     def test_local_checks_work_without_remote_http_and_reject_invalid_local_state(self):

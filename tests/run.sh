@@ -956,9 +956,9 @@ PASSTHROUGH_REGEX=
 EOF_CFG
 
   /bin/cat > "$process_table" <<EOF_PROC
-111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
-222	${app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
-223	${durable_app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+222	${app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+223	${durable_app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 333	${detached_helper}
 444	${network_service_cmd}
 EOF_PROC
@@ -1007,6 +1007,18 @@ EOF_SOCK
     print_fail "launcher should accept bundled NodeService and Spot parents" "$(/usr/bin/tail -n 8 "$output_file")"
     return 1
   fi
+  /usr/bin/sed -i '' '/^111/s/$/ CODEX_APP_SERVER_FORCE_CLI=1/' "$nested_table"
+  if "${nested_check[@]}" >/dev/null 2>&1; then
+    print_fail "launcher should reject forced CLI even with proxy variables present"
+    return 1
+  fi
+  /usr/bin/sed -i '' '/^111/s/ CODEX_APP_SERVER_FORCE_CLI=1$//' "$nested_table"
+  /usr/bin/printf '555\tNodeService -> 203.0.113.1:443\n' >> "$socket_table"
+  if "${nested_check[@]}" >/dev/null 2>&1; then
+    print_fail "launcher should reject direct NodeService HTTPS"
+    return 1
+  fi
+  /usr/bin/sed -i '' '/^555/d' "$socket_table"
   /usr/bin/sed -i '' 's/node.mojom.NodeService/other.mojom.Service/' "$nested_table"
   if "${nested_check[@]}" >/dev/null 2>&1; then
     print_fail "launcher should reject an unrecognized intermediary"
@@ -1031,16 +1043,16 @@ EOF_SOCK
     return 1
   fi
 
-  /usr/bin/awk 'BEGIN{OFS="\t"} $1==111 { gsub(/ CODEX_APP_SERVER_FORCE_CLI=1/, "", $0) } { print }' "$process_table" > "$fixture_root/main-without-force-cli.tsv"
+  /usr/bin/awk 'BEGIN{OFS="\t"} $1==111 { gsub(/ NODE_USE_ENV_PROXY=1/, "", $0) } { print }' "$process_table" > "$fixture_root/main-without-node-proxy.tsv"
   if CODEX_PROXY_HOME="$runtime_home" \
       CODEX_PROXY_LAUNCHER_TEST_MODE=1 \
-      CODEX_PROXY_TEST_PROCESS_TABLE="$fixture_root/main-without-force-cli.tsv" \
+      CODEX_PROXY_TEST_PROCESS_TABLE="$fixture_root/main-without-node-proxy.tsv" \
       CODEX_PROXY_TEST_PARENT_TABLE="$parent_table" \
       CODEX_PROXY_TEST_SOCKET_TABLE="$socket_table" \
       CODEX_PROXY_TEST_DRY_RUN=1 \
       CODEX_PROXY_TEST_LOCK_DIR="$lock_dir" \
       /bin/zsh "$fixture_root/bin/launch-codex-proxied.sh" --config "$cfg_file" --verify-current >/dev/null 2>&1; then
-    print_fail "launcher TEST_MODE should reject ChatGPT main without CODEX_APP_SERVER_FORCE_CLI=1"
+    print_fail "launcher TEST_MODE should reject ChatGPT main without NODE_USE_ENV_PROXY=1"
     return 1
   fi
 
@@ -1153,8 +1165,8 @@ EOF_SOCK
   fi
 
   /bin/cat > "$process_table" <<EOF_PROC
-111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1 SOCKS_PROXY=socks5://127.0.0.1:1080
-222	${app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1 SOCKS_PROXY=socks5://127.0.0.1:1080
+222	${app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 444	${network_service_cmd}
 EOF_PROC
   if CODEX_PROXY_HOME="$runtime_home" \
@@ -1170,8 +1182,8 @@ EOF_PROC
   fi
 
   /bin/cat > "$process_table" <<EOF_PROC
-111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
-222	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+222	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 EOF_PROC
   if CODEX_PROXY_HOME="$runtime_home" \
       CODEX_PROXY_LAUNCHER_TEST_MODE=1 \
@@ -1186,8 +1198,8 @@ EOF_PROC
   fi
 
   /bin/cat > "$process_table" <<EOF_PROC
-111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
-222	${app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} CODEX_APP_SERVER_FORCE_CLI=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+111	${chatgpt_exec} --proxy-server=http://127.0.0.1:${upstream_port} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+222	${app_server_cmd} HTTP_PROXY=http://127.0.0.1:${cfg_port} HTTPS_PROXY=http://127.0.0.1:${cfg_port} http_proxy=http://127.0.0.1:${cfg_port} https_proxy=http://127.0.0.1:${cfg_port} CODEX_CA_CERTIFICATE=${relay_ca} SSL_CERT_FILE=${relay_ca} NODE_EXTRA_CA_CERTS=${relay_ca} NODE_USE_ENV_PROXY=1 NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
 444	${network_service_cmd}
 EOF_PROC
   /bin/cat > "$socket_table" <<EOF_SOCK
@@ -1208,7 +1220,7 @@ EOF_SOCK
 
   /bin/rm -f "$fixture_root/launcher-bad-env.tsv" "$fixture_root/launcher-missing-env.tsv" \
     "$fixture_root/app-server-without-node-ca.tsv" "$fixture_root/detached-only.tsv" \
-    "$fixture_root/main-without-force-cli.tsv" \
+    "$fixture_root/main-without-node-proxy.tsv" \
     "$fixture_root/main-without-browser-proxy.tsv"
   print_pass "launcher TEST_MODE process/env/socket fault coverage"
   return 0

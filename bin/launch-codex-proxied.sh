@@ -375,6 +375,20 @@ core_process_shape_ready() {
   (( main_count == 1 && app_server_count >= 1 ))
 }
 
+# A bootstrap app-server can disappear before the actual local transport starts.
+wait_for_core_processes() {
+  local -i deadline=$(( SECONDS + 30 )) ready=0
+  while (( SECONDS < deadline )); do
+    if core_process_shape_ready; then
+      (( ++ready >= 2 )) && return 0
+    else
+      ready=0
+    fi
+    /bin/sleep 0.25
+  done
+  return 1
+}
+
 list_processes() {
   local snapshot record pid base_command env_command role env_state count=0
 
@@ -524,11 +538,34 @@ valid_app_server_parent() {
   esac
 }
 
+# Sampling Chromium takes several seconds. A short-lived CLI can finish
+# during that window. Retry a stale snapshot once, never a policy violation.
 verify_current() {
-  local snapshot record pid base_command env_command main_identity app_server_identity main_command parent_pid
+  local rc=0
+  verify_snapshot || rc=$?
+  (( rc == 75 )) || return "$rc"
+  log_info "An app-server exited during verification. Refreshing the process list."
+  rc=0
+  verify_snapshot || rc=$?
+  if (( rc == 75 )); then
+    log_warn "The app-server list is still changing. Run verify again when startup settles."
+  fi
+  return "$rc"
+}
+
+app_server_exited() {
+  (( TEST_MODE == 0 )) || return 1
+  /bin/ps -p "$1" -o pid= >/dev/null 2>&1 && return 1
+  [[ $? == 1 ]]
+}
+
+verify_snapshot() {
+  local snapshot record pid base_command env_command main_identity main_command parent_pid
   local -a main_pids=()
   local -a app_server_pids=()
   local -a network_service_pids=()
+  local -a node_service_pids=()
+  local installed_build=""
 
   if ! snapshot="$(all_target_processes)"; then
     log_error "Unable to enumerate ChatGPT bundle processes."
@@ -545,6 +582,8 @@ verify_current() {
       app_server_pids+=("$pid")
     elif is_network_service_command "$base_command"; then
       network_service_pids+=("$pid")
+    elif [[ " $base_command " == *" --utility-sub-type=node.mojom.NodeService "* ]]; then
+      node_service_pids+=("$pid")
     fi
   done <<< "$snapshot"
 
@@ -581,7 +620,6 @@ verify_current() {
 
   env_command="$(environment_command_for_pid "${main_pids[1]}")"
   if (( TEST_MODE == 0 )); then
-    local installed_build running_build
     installed_build="$(installed_chatgpt_build)" || {
       log_error "Unable to read the installed ChatGPT build number."
       return 1
@@ -591,8 +629,14 @@ verify_current() {
       return 1
     fi
   fi
-  if ! command_has_exact_env "$env_command" "CODEX_APP_SERVER_FORCE_CLI" "1"; then
-    log_error "ChatGPT main process is missing CODEX_APP_SERVER_FORCE_CLI=1 required for durable Space/Page compatibility."
+  if [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
+    command_has_exact_env "$env_command" "CODEX_APP_SERVER_FORCE_CLI" "1" || {
+      log_error "Legacy Pages bridge requires the CLI transport."
+      return 1
+    }
+  elif ! command_has_exact_env "$env_command" "NODE_USE_ENV_PROXY" "1" ||
+       command_has_exact_env "$env_command" "CODEX_APP_SERVER_FORCE_CLI" "1"; then
+    log_error "ChatGPT needs the proxied native durable WebSocket. Reopen it through Codex Proxy."
     return 1
   fi
   if ! process_has_required_env "$env_command" "main"; then
@@ -602,18 +646,26 @@ verify_current() {
 
   verify_process_sockets "${network_service_pids[1]}" "ChatGPT Chromium NetworkService" 0 1 || return 1
 
+  # The durable WebSocket runs in a Node utility, outside the Rust CLI.
+  for pid in "${node_service_pids[@]}"; do
+    verify_process_sockets "$pid" "ChatGPT NodeService" 0 0 || return 1
+  done
+
   for pid in "${app_server_pids[@]}"; do
     process_identity_for_pid "$pid" >/dev/null || {
+      app_server_exited "$pid" && return 75
       log_error "Codex app-server PID ${pid} identity could not be verified from its loaded executable."
       return 1
     }
     env_command="$(environment_command_for_pid "$pid")"
     if ! process_has_required_env "$env_command" "app-server"; then
+      app_server_exited "$pid" && return 75
       log_error "Codex app-server PID ${pid} environment does not match the scoped proxy policy."
       return 1
     fi
     verify_process_sockets "$pid" "Codex app-server" 0 0 || return 1
     valid_app_server_parent "$pid" "${main_pids[1]}" || {
+      app_server_exited "$pid" && return 75
       log_error "Codex app-server PID ${pid} has an unrecognized parent under ChatGPT."
       return 1
     }
@@ -629,7 +681,7 @@ verify_current() {
       return 1
     }
   fi
-  log_info "Chromium/CLI proxy paths verified. Page document access is a separate functional check."
+  log_info "Chromium, Node and CLI proxy checks passed. Page document access is a separate functional check."
   return 0
 }
 
@@ -910,21 +962,35 @@ launch_chatgpt() {
     CODEX_CA_CERTIFICATE="$RELAY_CA"
     SSL_CERT_FILE="$RELAY_CA"
     NODE_EXTRA_CA_CERTS="$RELAY_CA"
-    CODEX_APP_SERVER_FORCE_CLI=1
     CODEX_PROXY_APP_BUILD="$installed_build"
     NO_PROXY="$NO_PROXY_VALUE"
     no_proxy="$NO_PROXY_VALUE"
   )
+  # Forcing a second CLI here would compete for the local enrollment.
+  # These two clients do not inherit the HTTP transport automatically.
+  local helpers="${SCRIPT_DIR:h}"
+  if [[ "$installed_build" != "$LEGACY_PAGES_BUILD" ]]; then
+    if [[ -x "$helpers/node-repl.sh" &&
+          -x "${CHATGPT_EXECUTABLE:h:h}/Resources/cua_node/bin/node_repl" &&
+          "$CONFIG_PATH" == "$CODEX_PROXY_DEFAULT_HOME/config/$CODEX_PROXY_CONFIG_FILENAME" ]]; then
+      app_env+=(CODEX_NODE_REPL_PATH="$helpers/node-repl.sh")
+    fi
+    if [[ "$BROWSER_PROXY_URL" == http://127.0.0.1:29758 && -x "$helpers/git-ssh.sh" ]]; then
+      app_env+=(GIT_SSH="$helpers/git-ssh.sh")
+    fi
+  fi
   (
     trap - EXIT INT TERM
     trap '' HUP
     if [[ "$installed_build" == "$LEGACY_PAGES_BUILD" ]]; then
       # Build 12776 requires the companion's inherited private pipe.
+      app_env+=(CODEX_APP_SERVER_FORCE_CLI=1)
       /usr/bin/nohup /usr/bin/env "${CLEAR_PROXY_ENV_ARGS[@]}" "${app_env[@]}" \
         "${CODEX_PROXY_MITMDUMP_PATH:h}/python3" "${SCRIPT_DIR}/pages-realtime-proxy.py" --mode launch \
         --app "$CHATGPT_EXECUTABLE" --proxy "$BROWSER_PROXY_URL" \
         --state "${CODEX_PROXY_RUNTIME_HOME}/pages-status.json" -- "--proxy-server=$BROWSER_PROXY_URL"
-    elif codex_proxy_open_app "$CHATGPT_EXECUTABLE" wait "--proxy-server=$BROWSER_PROXY_URL" "${app_env[@]}"; then
+    elif codex_proxy_open_app "$CHATGPT_EXECUTABLE" wait "--proxy-server=$BROWSER_PROXY_URL" \
+        "${app_env[@]}" NODE_USE_ENV_PROXY=1; then
       if [[ "${TEST_MODE:-1}" == 0 ]]; then
         offer_update_recovery "$installed_build"
       fi
@@ -1106,15 +1172,7 @@ launch_and_verify() {
 
   launch_chatgpt || { log_error "The proxied ChatGPT process could not be started."; return 1; }
 
-  local tick
-  for (( tick = 0; tick < 120; tick++ )); do
-    if core_process_shape_ready; then
-      break
-    fi
-    /bin/sleep 0.25
-  done
-
-  if ! core_process_shape_ready; then
+  if ! wait_for_core_processes; then
     log_error "A unique ChatGPT main process and Codex app-server did not appear within 30 seconds."
     log_error "The launched app may still be running in an unverified state; close it manually before retrying. No automatic TERM was sent."
     return 1

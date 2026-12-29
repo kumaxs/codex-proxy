@@ -40,7 +40,7 @@ Antigravity 可复用本项目现有的上游代理和本机 relay。部署及�
 
 ## 用途与边界
 
-本项目对**显式启动的** ChatGPT 使用两条受控路径：GUI/Chromium/WebView（包括 Space 的页面、站点、图像和模板目录）通过 `--proxy-server` 直接使用用户指定的 HTTP(S) upstream；bundled Codex CLI/app-server 通过进程级 HTTP(S) proxy 进入本机 relay，再连接同一 upstream。新版 Space/Pages 的 durable host 强制使用应用自带的 CLI/stdio 回退，避免其生产云 WebSocket 绕过代理直连。relay 默认监听 `127.0.0.1:29759`。
+从菜单启动 ChatGPT 后，Chromium 和 WebView 使用指定的 HTTP(S) 上游。Codex 本地服务和新版 Space / Pages 的云端 WebSocket 经本机 relay 接入同一上游。启动器为 Node 设置 `NODE_USE_ENV_PROXY=1`，保留本地 `stdio` 和云端 `websocket` 两种传输，避免两个本地服务争抢远程控制连接。relay 默认监听 `127.0.0.1:29759`，实际端口以配置为准。
 
 它不会：
 
@@ -198,7 +198,7 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --launch-and-verify
 
 默认 443 TLS 透传不进行 HTTPS 解密；若用户明确覆盖 PASSTHROUGH_REGEX 以启用 TLS interception，relay 的本地 CA 会重新签发被拦截的 HTTPS，因此 relay 进程及其运行目录对**经过拦截的明文**具有可见性；这包括可能的会话内容、Remote 控制流量或图片请求元数据。请只在你有权审计的设备和网络中运行，不要把 runtime CA 发给他人。
 
-launcher 会验证 ChatGPT 主进程的 `--proxy-server` 参数、Chromium NetworkService 到 configured upstream 的实际 socket，并检查主进程的 `CODEX_APP_SERVER_FORCE_CLI=1` 及 各个 app-server 的代理环境和父进程。正常启动只执行必要的代理准备，完整 HTTPS/WebSocket 诊断可手动运行 `preflight`（可能较慢，失败不妨碍正常启动）；不会尝试无代理直连回退。进程生命周期只管理当前 ChatGPT 主进程的后代；独立长期 daemon 持有的 bundle helper 不会阻塞 GUI 重启。
+启动器检查主进程代理参数、Chromium 到上游的连接、Node 网络连接和各 app-server 的父进程及代理环境。完整 HTTPS/WebSocket 诊断可按需运行 `preflight`。手动验证 Space / Pages 时，打开一份测试页，确认桌面修改能在云端读回，并检查云端修改能否在桌面实时出现。启动器只管理当前 ChatGPT 主进程的后代。
 
 如果客户端已经启动，但 postflight 诊断未能完全确认代理覆盖，launcher 只记录告警并保留已启动的客户端，不发送 TERM，也不会切换为无代理直连。可通过 `verify` 或 `status` 查看情况；新版 Pages 使用客户端原生网络路径，不依赖版本指纹或旧适配器。
 

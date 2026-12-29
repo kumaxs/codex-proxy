@@ -2,6 +2,7 @@
 import pathlib
 import plistlib
 import os
+import socket
 import socketserver
 import tempfile
 import threading
@@ -129,6 +130,55 @@ class LocalHealthTests(unittest.TestCase):
                 if same:
                     self.assertEqual(result.stdout.splitlines()[-2:], ["-G", host])
 
+    def test_github_ssh_client_uses_only_the_link_and_preserves_greeting(self):
+        class Proxy(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.server.connect_line = self.rfile.readline()
+                while self.rfile.readline() not in (b"", b"\r\n"):
+                    pass
+                self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\nSSH-2.0-test\r\n")
+
+        with tempfile.TemporaryDirectory() as tmp, socketserver.TCPServer(("127.0.0.1", 0), Proxy) as server:
+            root = pathlib.Path(tmp) / "Menu Resources"
+            root.mkdir()
+            script = root / "git-ssh.sh"
+            script.write_bytes((ROOT / "app/git-ssh.sh").read_bytes())
+            script.chmod(0o700)
+            port = server.server_address[1]
+            env = {"CODEX_PROXY_GIT_LINK_PORT": str(port), "GIT_SSH": str(script)}
+            (root / "status.py").write_text(
+                f"def snapshot(): return dict(role='client', port={port}, linked=True)\n")
+            for host, expected in [("git@github.com", True), ("git@localhost", False)]:
+                result = subprocess.run([script, "-G", "-F", "/dev/null", host], text=True,
+                                        capture_output=True, timeout=5, check=True, env=env)
+                self.assertEqual("proxyusefdpass yes" in result.stdout, expected)
+                self.assertEqual("--github-connect" in result.stdout, expected)
+
+            server.timeout = 5
+            worker = threading.Thread(target=server.handle_request, daemon=True)
+            worker.start()
+            reader, writer = socket.socketpair()
+            with reader, writer:
+                reader.settimeout(5)
+                subprocess.run([script, "--github-connect", "github.com", "22"], stdout=writer,
+                               env=env, check=True, timeout=5)
+                _, fds, _, _ = socket.recv_fds(reader, 1, 1)
+                self.assertEqual(len(fds), 1)
+                with socket.socket(fileno=fds[0]) as channel:
+                    channel.settimeout(2)
+                    self.assertEqual(channel.recv(64), b"SSH-2.0-test\r\n")
+            worker.join(timeout=5)
+            self.assertEqual(server.connect_line, b"CONNECT github.com:22 HTTP/1.1\r\n")
+
+            for settings in [dict(role="client", linked=False, port=port),
+                             dict(role="client", linked=True, port=port + 1),
+                             dict(role="gateway", linked=True, port=port)]:
+                (root / "status.py").write_text(f"def snapshot(): return {settings!r}\n")
+                proc = subprocess.run([script, "--github-connect", "github.com", "22"],
+                                      capture_output=True, timeout=5, env=env)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(b"link is not available", proc.stderr)
+
     def test_only_an_exited_server_can_trigger_one_new_snapshot(self):
         start = LAUNCHER.index("verify_current() {")
         verify = LAUNCHER[start:LAUNCHER.index("verify_snapshot() {", start)]
@@ -164,9 +214,15 @@ class LocalHealthTests(unittest.TestCase):
                 config = (ROOT / "lib/config.sh").read_text()
                 native = config[config.index("codex_proxy_open_app() {"):].replace("/usr/bin/open", f'"{opener}"')
                 log = root / "launch.log"
+                (root / "bin").mkdir()
+                (root / "git-ssh.sh").touch(mode=0o700)
+                (root / "config").mkdir()
+                link_port = 29999 if build == "99999" else 29858
+                (root / "config/route.json").write_text(
+                    '{"role":"client","linkPort":' + str(link_port) + '}')
                 env = {**os.environ, "ALL_PROXY": "unwanted", "CODEX_APP_SERVER_FORCE_CLI": "1", "TEST_BUILD": build, "CHATGPT_EXECUTABLE": str(app),
                        "CODEX_PROXY_MITMDUMP_PATH": str(root / "mitmdump"),
-                       "SCRIPT_DIR": str(root), "CODEX_PROXY_RUNTIME_HOME": str(root),
+                       "SCRIPT_DIR": str(root / "bin"), "CODEX_PROXY_RUNTIME_HOME": str(root),
                        "BROWSER_PROXY_URL": "http://127.0.0.1:29858",
                        "RELAY_URL": "http://127.0.0.1:29760",
                        "RELAY_CA": "/etc/ssl/cert.pem", "NO_PROXY_VALUE": "localhost,127.0.0.1,::1",
@@ -180,6 +236,9 @@ class LocalHealthTests(unittest.TestCase):
                 self.assertTrue(output.startswith("LEGACY\n" if build == "12776" else "NATIVE\n"), output)
                 self.assertIn("--proxy-server=http://127.0.0.1:29858", output)
                 self.assertIn("http://127.0.0.1:29760", output)
+                paired = build not in ("12776", "99999")
+                self.assertEqual("CODEX_PROXY_GIT_LINK_PORT=29858" in output, paired)
+                self.assertEqual("GIT_SSH=" + str(root / "git-ssh.sh") in output, paired)
                 if build == "12776":
                     self.assertEqual(output.splitlines()[-1], "1")
                 else:

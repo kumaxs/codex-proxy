@@ -20,6 +20,8 @@ English summary: Installation creates a user-scoped runtime, a local relay Launc
 
 双机作业使用系统 Python 3，以 `-I -B` 执行转发目录中的 `link.py` 并传入角色参数。原有日志每分钟更新，显示自上次转发进程启动以来的上传和下载总量。菜单更新后，已运行的服务在下一次自然启动时读取新版程序。手动清空运行目录前先处置依赖此配置的双机作业。
 
+菜单启动的 ChatGPT 在跨机客户端模式下，可通过同一链路访问 GitHub SSH 的 22 和 443 端口。配置文件中的 `linkPort` 须与启动时的回环 HTTP 上游一致。转发进程不可用时，GitHub SSH 连接会失败。其他 SSH 主机和独立终端沿用原设置。
+
 ### 更新和回退
 
 `scripts/upgrade-menu.py` 用于本地可信构建。它核对应用标识、签名、原有文件所有权、角色和作业路径。更新前会备份旧应用和变化的脚本，失败时自动恢复已替换文件。备份位于 `~/Library/Application Support/Codex Proxy Backups/` 的时间戳子目录。可手动退出菜单后把 `menu.previous` 恢复到原应用位置，`shortcut.previous` 对应旧的 Antigravity 快捷入口。按需将同一备份中的启动脚本放回运行目录的 `bin`、库文件放回 `lib`、`link.py` 放回转发目录。跨版本回退应从最近一份备份开始，保留现有私有配置。

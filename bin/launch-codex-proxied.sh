@@ -975,8 +975,17 @@ launch_chatgpt() {
           "$CONFIG_PATH" == "$CODEX_PROXY_DEFAULT_HOME/config/$CODEX_PROXY_CONFIG_FILENAME" ]]; then
       app_env+=(CODEX_NODE_REPL_PATH="$helpers/node-repl.sh")
     fi
-    if [[ "$BROWSER_PROXY_URL" == http://127.0.0.1:29758 && -x "$helpers/git-ssh.sh" ]]; then
-      app_env+=(GIT_SSH="$helpers/git-ssh.sh")
+    if [[ -x "$helpers/git-ssh.sh" ]]; then
+      local route="$CODEX_PROXY_RUNTIME_HOME/config/route.json" link_port
+      if [[ -f "$route" && ! -L "$route" &&
+            "$(/usr/bin/plutil -extract role raw -o - "$route" 2>/dev/null)" == client ]]; then
+        link_port="$(/usr/bin/plutil -extract linkPort raw -o - "$route" 2>/dev/null)"
+        if [[ "$link_port" == <-> && "$BROWSER_PROXY_URL" == "http://127.0.0.1:$link_port" ]]; then
+          app_env+=(GIT_SSH="$helpers/git-ssh.sh" CODEX_PROXY_GIT_LINK_PORT="$link_port")
+        fi
+      elif [[ "$BROWSER_PROXY_URL" == http://127.0.0.1:29758 ]]; then
+        app_env+=(GIT_SSH="$helpers/git-ssh.sh")
+      fi
     fi
   fi
   (

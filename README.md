@@ -40,7 +40,7 @@ Antigravity 可复用本项目现有的上游代理和本机 relay。部署及�
 
 ## 用途与边界
 
-从菜单启动 ChatGPT 后，Chromium 和 WebView 使用指定的 HTTP(S) 上游。Codex 本地服务和新版 Space / Pages 的云端 WebSocket 经本机 relay 接入同一上游。启动器为 Node 设置 `NODE_USE_ENV_PROXY=1`，保留本地 `stdio` 和云端 `websocket` 两种传输，避免两个本地服务争抢远程控制连接。relay 默认监听 `127.0.0.1:29759`，实际端口以配置为准。
+从菜单启动 ChatGPT 后，Chromium 和 WebView 使用指定的 HTTP(S) 上游。Codex 本地服务和新版 Space / Pages 的云端 WebSocket 经本机 relay 接入同一上游。启动器为 Node 设置 `NODE_USE_ENV_PROXY=1`，保留本地 `stdio` 和云端 `websocket` 两种传输，避免两个本地服务争抢远程控制连接。relay 默认监听 `127.0.0.1:29759`，实际端口以配置为准。跨机客户端通过同一 HTTP 转发链路访问 GitHub SSH，沿用本机的 SSH 身份。
 
 它不会：
 

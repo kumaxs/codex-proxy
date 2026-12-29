@@ -99,6 +99,7 @@ no_proxy=localhost,127.0.0.1,::1
 
 - 标准菜单配置下，`CODEX_NODE_REPL_PATH` 指向 `node-repl.sh`。桌面端为 MCP 重建环境时会把此路径写入本机 Codex 配置。脚本读取同一份经校验的代理配置，补齐 HTTP(S) 和回环例外后执行原版 `node_repl`。其他共用该配置的 Codex 客户端也可能调用此入口。回退到没有该脚本的版本时，先退出使用该配置的客户端，再让原版客户端重新生成该项并核对路径。
 - 本机 Upnet 使用 `127.0.0.1:29758` 时，`GIT_SSH` 仅将 GitHub SSH 交给同一 Upnet 进程拥有的 SOCKS 端口 `29757`。端口归属不符时该操作失败，其他 SSH 主机仍按原规则连接。系统 SSH 配置保持不变。
+- 跨机客户端使用现有的 HTTP 转发端口。菜单只为匹配客户端配置的启动设置 Git SSH 入口。脚本核对监听进程和端口，经 HTTP CONNECT 建立到 GitHub 的隧道，再通过 `ProxyUseFdpass` 把已连接的套接字交给 OpenSSH。SSH 继续负责主机校验与账号认证。
 
 ## LaunchAgent 与失败路径
 

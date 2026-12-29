@@ -109,6 +109,10 @@ bin/launch-codex-proxied.sh --config "$CONFIG" --preflight
 
 保存当前工作后，选择恢复提示中的「通过代理重启」。未出现提示时直接打开 Codex Proxy 并确认正常退出。随后在「设置 → 使用情况和计费」检查限额和重置时间是否显示。若经常在无人使用时触发，且系统默认网络无法连接服务，可在「设置 → 常规」关闭「在空闲时更新应用」，定期手动安装更新。
 
+### 跨机客户端的 GitHub SSH
+
+看到 `GitHub SSH link is not available` 时，先检查菜单的跨机状态，以及客户端上游和转发端口是否匹配。`GitHub CONNECT refused` 表示上游拒绝建立隧道。若已收到 GitHub 的 `Permission denied (publickey)`，检查该设备的 SSH 账户授权。公开仓库也可以通过 HTTPS 拉取。
+
 ## 5. Space / Pages 页面打不开
 
 新版 Space / Pages 需要 Chromium、Pages API 和云端持久连接。build 49173 上强制 `CODEX_APP_SERVER_FORCE_CLI=1` 会让 `durable` 也启动本地 CLI。两个服务复用同一远程控制登记时，其中一个会反复收到 `409 Remote app server already online`。通过菜单重新启动后，查看桌面日志，确认 `local` 使用 `stdio`，`durable` 使用 `websocket` 且两者均初始化成功。核对远程控制日志只有一个服务上线，且后续不再出现 409。保留已有配对。
